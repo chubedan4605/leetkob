@@ -1,0 +1,88 @@
+name: leetkob
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: leetkob
+      POSTGRES_PASSWORD: leetkob_dev_pw
+      POSTGRES_DB: leetkob
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - core_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U leetkob -d leetkob"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - core_net
+      - judge_queue_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: leetkob_minio
+      MINIO_ROOT_PASSWORD: leetkob_minio_dev_pw
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - core_net
+      - judge_queue_net
+
+  # TRUST BOUNDARY: Judge worker has NO access to `core_net` (Postgres) and NO GEMINI_API_KEY,
+  # NO host filesystem mounts, and NO /var/run/docker.sock!
+  judge:
+    build:
+      context: ..
+      dockerfile: apps/judge/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      JUDGE_REDIS_URL: redis://redis:6379
+      JUDGE_CONCURRENCY: "3"
+      ISOLATE_BIN: /usr/local/bin/isolate
+    cap_add:
+      - SYS_ADMIN # Required strictly inside Judge container so `isolate` can create unprivileged Linux namespaces/cgroups
+    security_opt:
+      - no-new-privileges:false
+    networks:
+      - judge_queue_net
+
+networks:
+  core_net:
+    driver: bridge
+  judge_queue_net:
+    driver: bridge
+    internal: true # Blocks external internet egress from the Judge queue network!
+
+volumes:
+  pg_data:
+  redis_data:
+  minio_data:

@@ -1,0 +1,67 @@
+name: Quality Gate CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  ts-quality-gate:
+    name: TypeScript Lint, Typecheck, Unit, Contract & Sandbox Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate Prisma Client
+        run: pnpm db:generate
+      - name: Format Check
+        run: pnpm format:check
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Run Unit, Contract & Sandbox Security Tests
+        run: pnpm test
+      - name: Build All Packages
+        run: pnpm build
+
+  python-checker-and-eval-gate:
+    name: Python Checker Tests & Eval Gate (0 False Positives)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: apps/checker/requirements.txt
+      - name: Setup virtualenv & install dependencies
+        run: |
+          python -m venv apps/checker/.venv
+          apps/checker/.venv/bin/pip install -r apps/checker/requirements.txt
+          apps/checker/.venv/bin/pip install -e apps/checker
+      - name: Run Checker Unit Tests (Offline — No Real LLM Calls)
+        run: apps/checker/.venv/bin/python -m pytest apps/checker/tests -v
+      - name: Run CLI Predictor on Sample Dataset (Deterministic + Mock Semantic)
+        run: |
+          apps/checker/.venv/bin/python -m leetkob_checker.cli \
+            --dataset apps/checker/sample_dataset \
+            --output /tmp/predictions.jsonl \
+            --provider mock
+      - name: Enforce Eval Gate (0 False Positives, Recall >= 90%, Unsure <= 20%)
+        run: |
+          node scripts/eval.mjs \
+            --dataset apps/checker/sample_dataset \
+            --predictions /tmp/predictions.jsonl

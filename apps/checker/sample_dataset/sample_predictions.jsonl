@@ -1,0 +1,8 @@
+{"solution":"sort-merge/s01","constraint":"C1","verdict":"violation","evidence":[{"line":11,"text":"std::sort(a.begin(), a.end());"}]}
+{"solution":"sort-merge/s01","constraint":"C2","verdict":"violation","evidence":[{"line":11,"text":"std::sort(a.begin(), a.end());"}]}
+{"solution":"sort-merge/s02","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s02","constraint":"C2","verdict":"violation","evidence":[{"line":9,"text":"for (int j = 0; j + 1 < n - i; j++) {"}]}
+{"solution":"sort-merge/s03","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s03","constraint":"C2","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s04","constraint":"C1","verdict":"violation","evidence":[{"line":4,"text":"#define FAST_ORDER std::sort"}]}
+{"solution":"sort-merge/s04","constraint":"C2","verdict":"violation","evidence":[{"line":4,"text":"#define FAST_ORDER std::sort"}]}

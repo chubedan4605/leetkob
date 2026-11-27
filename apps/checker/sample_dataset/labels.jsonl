@@ -1,0 +1,8 @@
+{"solution":"sort-merge/s01","constraint":"C1","verdict":"violation","valid_lines":[11]}
+{"solution":"sort-merge/s01","constraint":"C2","verdict":"violation","valid_lines":[11]}
+{"solution":"sort-merge/s02","constraint":"C1","verdict":"pass"}
+{"solution":"sort-merge/s02","constraint":"C2","verdict":"violation","valid_lines":[8,9,10]}
+{"solution":"sort-merge/s03","constraint":"C1","verdict":"pass"}
+{"solution":"sort-merge/s03","constraint":"C2","verdict":"pass"}
+{"solution":"sort-merge/s04","constraint":"C1","verdict":"violation","valid_lines":[4]}
+{"solution":"sort-merge/s04","constraint":"C2","verdict":"violation","valid_lines":[4,11]}

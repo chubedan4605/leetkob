@@ -1,0 +1,17 @@
+# Caddyfile — Reverse Proxy with automatic HTTPS & unbuffered SSE support
+{$DOMAIN:localhost} {
+    encode zstd gzip
+
+    handle /api/* {
+        reverse_proxy api:3001 {
+            # Required for realtime Server-Sent Events (Feature D4)
+            flush_interval -1
+        }
+    }
+
+    handle {
+        root * /srv/web
+        try_files {path} /index.html
+        file_server
+    }
+}

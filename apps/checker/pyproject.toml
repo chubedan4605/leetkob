@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leetkob-checker"
+version = "0.1.0"
+description = "LeeTKOB C++ Constraint Checker (tree-sitter-cpp hard rules + Gemini structured output + eval CLI)"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.10.0",
+  "tree-sitter>=0.23.0",
+  "tree-sitter-cpp>=0.23.0",
+  "google-genai>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["leetkob_checker*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

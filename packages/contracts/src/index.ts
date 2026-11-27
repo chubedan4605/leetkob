@@ -1,0 +1,171 @@
+import { z } from "zod";
+
+/**
+ * Shared Domain Contracts & Queue Schemas for LeeTKOB
+ * Single source of truth across Core API (R1), Judge Worker (R2), Checker (R3), and Web UI.
+ */
+
+// --- Roles & Permissions (Theo FAQ-01: https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md#faq-01) ---
+export const UserRoleSchema = z.enum(["ADMIN", "TA", "STUDENT"]);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
+// --- Judge Verdicts & Sandbox Limits (Theo FAQ-05: https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md#faq-05) ---
+export const JudgeVerdictSchema = z.enum([
+  "PENDING",
+  "RUNNING",
+  "AC",
+  "WA",
+  "TLE",
+  "MLE",
+  "RE",
+  "CE",
+]);
+export type JudgeVerdict = z.infer<typeof JudgeVerdictSchema>;
+
+export const SANDBOX_DEFAULTS = {
+  COMPILER_CMD: "g++ -std=c++17 -O2",
+  COMPILE_TIMEOUT_SECONDS: 10,
+  MAX_SOURCE_BYTES: 64 * 1024, // 64 KB hard limit (FAQ-05)
+  DEFAULT_CPU_TIME_SECONDS: 1,
+  MIN_CPU_TIME_SECONDS: 1,
+  MAX_CPU_TIME_SECONDS: 5,
+  WALL_TIME_MULTIPLIER: 3,
+  DEFAULT_MEMORY_MB: 256,
+  MIN_MEMORY_MB: 64,
+  MAX_MEMORY_MB: 512,
+  MAX_PROCESSES: 16,
+  MAX_OUTPUT_KB: 1024, // 1 MB
+} as const;
+
+// --- Constraint & Review Verdicts (Theo FAQ-08, FAQ-09, FAQ-10) ---
+export const ConstraintTypeSchema = z.enum(["FORBIDDEN_LIST", "SEMANTIC"]);
+export type ConstraintType = z.infer<typeof ConstraintTypeSchema>;
+
+export const ConstraintVerdictSchema = z.enum(["pass", "violation", "unsure"]);
+export type ConstraintVerdict = z.infer<typeof ConstraintVerdictSchema>;
+
+export const FindingSourceSchema = z.enum(["HARD_RULE", "LLM"]);
+export type FindingSource = z.infer<typeof FindingSourceSchema>;
+
+// Theo FAQ-09: https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md#faq-09
+export const UnsureReasonSchema = z.enum([
+  "MODEL_RETURNED_UNSURE",
+  "INVALID_SCHEMA",
+  "EVIDENCE_LINE_MISMATCH",
+  "TIMEOUT",
+  "COST_BUDGET_EXCEEDED",
+]);
+export type UnsureReason = z.infer<typeof UnsureReasonSchema>;
+
+export const EvidenceLineSchema = z.object({
+  line: z.number().int().positive(),
+  text: z.string().min(1),
+});
+export type EvidenceLine = z.infer<typeof EvidenceLineSchema>;
+
+export const TaDecisionSchema = z.enum([
+  "PENDING",
+  "APPROVED_VIOLATION",
+  "APPROVED_PASS",
+  "REJECTED",
+]);
+export type TaDecision = z.infer<typeof TaDecisionSchema>;
+
+// --- Submission Endpoint Contract (`POST /api/v1/labs/:labId/submissions` — Feature D1 & I3) ---
+export const CreateSubmissionBodySchema = z.object({
+  sourceCode: z.string().min(1, "Source code must not be empty"),
+  language: z.literal("cpp17").default("cpp17"),
+});
+export type CreateSubmissionBody = z.infer<typeof CreateSubmissionBodySchema>;
+
+export const SubmissionResponseSchema = z.object({
+  submissionId: z.string().uuid(),
+  labId: z.string().uuid(),
+  studentId: z.string().uuid(),
+  status: JudgeVerdictSchema,
+  isCounted: z.boolean(),
+  receivedAt: z.string().datetime(),
+  codeByteLength: z.number().int().nonnegative(),
+  idempotentReplay: z.boolean(),
+});
+export type SubmissionResponse = z.infer<typeof SubmissionResponseSchema>;
+
+// --- Queue Contracts (Gateway -> Judge -> Checker -> Gateway — Proposal Section 5.3) ---
+export const JudgeJobPayloadSchema = z.object({
+  jobId: z.string().uuid(),
+  submissionId: z.string().uuid(),
+  labId: z.string().uuid(),
+  sourceCode: z.string(),
+  cpuTimeLimitSeconds: z
+    .number()
+    .min(SANDBOX_DEFAULTS.MIN_CPU_TIME_SECONDS)
+    .max(SANDBOX_DEFAULTS.MAX_CPU_TIME_SECONDS)
+    .default(SANDBOX_DEFAULTS.DEFAULT_CPU_TIME_SECONDS),
+  memoryLimitMb: z
+    .number()
+    .int()
+    .min(SANDBOX_DEFAULTS.MIN_MEMORY_MB)
+    .max(SANDBOX_DEFAULTS.MAX_MEMORY_MB)
+    .default(SANDBOX_DEFAULTS.DEFAULT_MEMORY_MB),
+  testCases: z.array(
+    z.object({
+      testCaseId: z.string(),
+      orderIndex: z.number().int().nonnegative(),
+      input: z.string(),
+      expectedOutput: z.string(),
+      isSample: z.boolean(),
+    }),
+  ),
+});
+export type JudgeJobPayload = z.infer<typeof JudgeJobPayloadSchema>;
+
+export const JudgeTestCaseVerdictSchema = z.object({
+  testCaseId: z.string(),
+  orderIndex: z.number().int().nonnegative(),
+  verdict: z.enum(["AC", "WA", "TLE", "MLE", "RE", "CE"]),
+  cpuTimeMs: z.number().nonnegative(),
+  memoryKb: z.number().int().nonnegative(),
+});
+export type JudgeTestCaseVerdict = z.infer<typeof JudgeTestCaseVerdictSchema>;
+
+export const JudgeResultPayloadSchema = z.object({
+  submissionId: z.string().uuid(),
+  labId: z.string().uuid(),
+  overallVerdict: z.enum(["AC", "WA", "TLE", "MLE", "RE", "CE"]),
+  compileMessage: z.string().optional(),
+  testResults: z.array(JudgeTestCaseVerdictSchema),
+  completedAt: z.string().datetime(),
+});
+export type JudgeResultPayload = z.infer<typeof JudgeResultPayloadSchema>;
+
+export const CheckerProposalItemSchema = z.object({
+  constraintId: z.string(),
+  source: FindingSourceSchema,
+  verdict: ConstraintVerdictSchema,
+  evidence: z.array(EvidenceLineSchema),
+  reason: z.string(),
+  unsureReason: UnsureReasonSchema.optional(),
+});
+export type CheckerProposalItem = z.infer<typeof CheckerProposalItemSchema>;
+
+export const CheckerResultPayloadSchema = z.object({
+  submissionId: z.string().uuid(),
+  labId: z.string().uuid(),
+  model: z.string(),
+  promptVersion: z.string(),
+  results: z.array(CheckerProposalItemSchema),
+  checkedAt: z.string().datetime(),
+});
+export type CheckerResultPayload = z.infer<typeof CheckerResultPayloadSchema>;
+
+// --- RFC 9457 Problem Details for HTTP APIs (PA#2 Feature I3) ---
+export const ProblemDetailsSchema = z.object({
+  type: z.string().url(),
+  title: z.string(),
+  status: z.number().int().min(400).max(599),
+  detail: z.string(),
+  instance: z.string(),
+  code: z.string().optional(),
+  errors: z.array(z.object({ field: z.string(), message: z.string() })).optional(),
+});
+export type ProblemDetails = z.infer<typeof ProblemDetailsSchema>;

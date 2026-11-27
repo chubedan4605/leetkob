@@ -1,0 +1,34 @@
+{
+  "name": "leetkob",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LeeTKOB — Post-deadline C++ grading & LLM constraint review platform (CSC13114 AWAD)",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @leetkob/api dev",
+    "dev:web": "pnpm --filter @leetkob/web dev",
+    "dev:judge": "pnpm --filter @leetkob/judge dev",
+    "build": "pnpm -r build",
+    "lint": "eslint \"apps/**/*.{ts,tsx}\" \"packages/**/*.ts\"",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,yml}\"",
+    "format:check": "prettier --check \"apps/**/*.{ts,tsx}\" \"packages/**/*.ts\" \"scripts/**/*.mjs\" \"docs/**/*.md\"",
+    "typecheck": "pnpm --filter @leetkob/contracts build && pnpm -r typecheck",
+    "test": "pnpm --filter @leetkob/contracts build && pnpm -r test",
+    "test:contract": "pnpm --filter @leetkob/contracts build && pnpm --filter @leetkob/api test:contract",
+    "test:sandbox": "pnpm --filter @leetkob/contracts build && pnpm --filter @leetkob/judge test",
+    "eval:sample": "node scripts/eval.mjs --dataset apps/checker/sample_dataset --predictions apps/checker/sample_dataset/sample_predictions.jsonl",
+    "db:generate": "pnpm --filter @leetkob/api db:generate",
+    "db:migrate": "pnpm --filter @leetkob/api db:migrate"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "@types/node": "^22.13.9",
+    "eslint": "^9.21.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.0"
+  }
+}

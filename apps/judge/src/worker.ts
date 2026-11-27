@@ -1,0 +1,75 @@
+import type { JudgeJobPayload, JudgeResultPayload, JudgeTestCaseVerdict } from "@leetkob/contracts";
+import { assertZeroSecretsInJudgeEnv } from "./sandbox.js";
+
+export interface SandboxExecutor {
+  compile(sourceCode: string): Promise<{ ok: true } | { ok: false; message: string }>;
+  runTestCase(input: {
+    stdin: string;
+    expectedOutput: string;
+    cpuTimeLimitSeconds: number;
+    memoryLimitMb: number;
+  }): Promise<{
+    verdict: JudgeTestCaseVerdict["verdict"];
+    cpuTimeMs: number;
+    memoryKb: number;
+  }>;
+}
+
+/**
+ * Processes a single JudgeJobPayload idempotently.
+ * Returns only verdicts & resource metrics — NEVER includes test input/output (FAQ-02).
+ */
+export async function processJudgeJob(
+  job: JudgeJobPayload,
+  executor: SandboxExecutor,
+): Promise<JudgeResultPayload> {
+  const compileRes = await executor.compile(job.sourceCode);
+  if (!compileRes.ok) {
+    return {
+      submissionId: job.submissionId,
+      labId: job.labId,
+      overallVerdict: "CE",
+      compileMessage: compileRes.message.slice(0, 4096),
+      testResults: [],
+      completedAt: new Date().toISOString(),
+    };
+  }
+
+  const testResults: JudgeTestCaseVerdict[] = [];
+  let overallVerdict: JudgeResultPayload["overallVerdict"] = "AC";
+
+  for (const tc of job.testCases) {
+    const run = await executor.runTestCase({
+      stdin: tc.input,
+      expectedOutput: tc.expectedOutput,
+      cpuTimeLimitSeconds: job.cpuTimeLimitSeconds,
+      memoryLimitMb: job.memoryLimitMb,
+    });
+
+    testResults.push({
+      testCaseId: tc.testCaseId,
+      orderIndex: tc.orderIndex,
+      verdict: run.verdict,
+      cpuTimeMs: run.cpuTimeMs,
+      memoryKb: run.memoryKb,
+    });
+
+    if (overallVerdict === "AC" && run.verdict !== "AC") {
+      overallVerdict = run.verdict;
+    }
+  }
+
+  return {
+    submissionId: job.submissionId,
+    labId: job.labId,
+    overallVerdict,
+    testResults,
+    completedAt: new Date().toISOString(),
+  };
+}
+
+// Entrypoint guard when launched as standalone Judge Worker process
+if (import.meta.url === `file://${process.argv[1]}`) {
+  assertZeroSecretsInJudgeEnv(process.env);
+  console.log("[leetkob-judge] Sandbox security boundary verified (zero secrets). Worker ready.");
+}

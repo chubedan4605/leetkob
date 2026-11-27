@@ -1,0 +1,296 @@
+// Prisma Schema for LeeTKOB (PostgreSQL 16 — Single Source of Truth)
+// Replaces MongoDB by storing CheckRun raw LLM telemetry in native JSONB.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum GlobalRole {
+  ADMIN
+  USER
+}
+
+enum ClassRole {
+  TA
+  STUDENT
+}
+
+enum Verdict {
+  PENDING
+  RUNNING
+  AC
+  WA
+  TLE
+  MLE
+  RE
+  CE
+}
+
+enum ConstraintType {
+  FORBIDDEN_LIST
+  SEMANTIC
+}
+
+enum FindingSource {
+  HARD_RULE
+  LLM
+}
+
+enum ConstraintVerdict {
+  pass
+  violation
+  unsure
+}
+
+enum UnsureReason {
+  MODEL_RETURNED_UNSURE
+  INVALID_SCHEMA
+  EVIDENCE_LINE_MISMATCH
+  TIMEOUT
+  COST_BUDGET_EXCEEDED
+}
+
+enum TaDecision {
+  PENDING
+  APPROVED_VIOLATION
+  APPROVED_PASS
+  REJECTED
+}
+
+enum AppealStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+model User {
+  id           String        @id @default(uuid()) @db.Uuid
+  email        String        @unique
+  passwordHash String
+  fullName     String
+  studentCode  String?       @unique
+  globalRole   GlobalRole    @default(USER)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  memberships  ClassMember[]
+  submissions  Submission[]
+  appeals      Appeal[]
+  auditLogs    AuditLog[]
+}
+
+// Theo FAQ-01: Admin tạo lớp và gán TA vào lớp
+model Class {
+  id         String        @id @default(uuid()) @db.Uuid
+  code       String        @unique
+  name       String
+  inviteCode String        @unique
+  createdAt  DateTime      @default(now())
+  members    ClassMember[]
+  labs       Lab[]
+}
+
+model ClassMember {
+  id        String    @id @default(uuid()) @db.Uuid
+  classId   String    @db.Uuid
+  userId    String    @db.Uuid
+  role      ClassRole
+  joinedAt  DateTime  @default(now())
+  classroom Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, userId])
+  @@index([userId])
+}
+
+// Theo FAQ-05, FAQ-06, FAQ-12
+model Lab {
+  id                  String       @id @default(uuid()) @db.Uuid
+  classId             String       @db.Uuid
+  title               String
+  statementMd         String
+  opensAt             DateTime
+  dueAt               DateTime
+  publishedAt         DateTime?
+  cpuTimeLimitSeconds Float        @default(1.0)
+  memoryLimitMb       Int          @default(256)
+  maxCostUsd          Float        @default(1.0)
+  spentCostUsd        Float        @default(0.0)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  classroom           Class        @relation(fields: [classId], references: [id], onDelete: Cascade)
+  testCases           TestCase[]
+  constraints         Constraint[]
+  submissions         Submission[]
+  grades              Grade[]
+
+  @@index([classId])
+}
+
+model TestCase {
+  id             String            @id @default(uuid()) @db.Uuid
+  labId          String            @db.Uuid
+  orderIndex     Int
+  inputStorageKey  String
+  outputStorageKey String
+  isSample       Boolean           @default(false)
+  lab            Lab               @relation(fields: [labId], references: [id], onDelete: Cascade)
+  judgeResults   JudgeTestResult[]
+
+  @@unique([labId, orderIndex])
+}
+
+// Theo FAQ-06 & FAQ-07: Ràng buộc kèm lịch sử sửa đổi
+model Constraint {
+  id          String               @id @default(uuid()) @db.Uuid
+  labId       String               @db.Uuid
+  code        String               // e.g. "C1", "C2"
+  type        ConstraintType
+  description String
+  deduction   Float                // trên thang 10
+  isDeleted   Boolean              @default(false)
+  updatedAt   DateTime             @updatedAt
+  lab         Lab                  @relation(fields: [labId], references: [id], onDelete: Cascade)
+  revisions   ConstraintRevision[]
+  findings    Finding[]
+
+  @@unique([labId, code])
+}
+
+model ConstraintRevision {
+  id           String     @id @default(uuid()) @db.Uuid
+  constraintId String     @db.Uuid
+  actorId      String     @db.Uuid
+  oldText      String
+  newText      String
+  oldDeduction Float
+  newDeduction Float
+  createdAt    DateTime   @default(now())
+  constraint   Constraint @relation(fields: [constraintId], references: [id], onDelete: Cascade)
+}
+
+// Theo FAQ-02, FAQ-03, FAQ-05 & Feature D1
+model Submission {
+  id             String            @id @default(uuid()) @db.Uuid
+  labId          String            @db.Uuid
+  studentId      String            @db.Uuid
+  idempotencyKey String
+  sourceCode     String
+  codeSha256     String
+  codeByteLength Int
+  verdict        Verdict           @default(PENDING)
+  compileMessage String?
+  isCounted      Boolean           @default(true) // Bài nộp cuối cùng trước hạn
+  receivedAt     DateTime          @default(now())
+  judgedAt       DateTime?
+  lab            Lab               @relation(fields: [labId], references: [id], onDelete: Cascade)
+  student        User              @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  testResults    JudgeTestResult[]
+  checkRuns      CheckRun[]
+  findings       Finding[]
+  grade          Grade?
+
+  @@unique([labId, studentId, idempotencyKey])
+  @@index([labId, studentId, isCounted])
+}
+
+model JudgeTestResult {
+  id           String     @id @default(uuid()) @db.Uuid
+  submissionId String     @db.Uuid
+  testCaseId   String     @db.Uuid
+  verdict      Verdict
+  cpuTimeMs    Float
+  memoryKb     Int
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  testCase     TestCase   @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, testCaseId])
+}
+
+// Lưu đầu vào đã ẩn danh & đầu ra thô của LLM bằng JSONB (thay thế MongoDB)
+model CheckRun {
+  id              String     @id @default(uuid()) @db.Uuid
+  submissionId    String     @db.Uuid
+  model           String
+  promptVersion   String
+  sanitizedSource String
+  rawResponseJson Json
+  inputTokens     Int        @default(0)
+  outputTokens    Int        @default(0)
+  costUsd         Float      @default(0.0)
+  latencyMs       Int        @default(0)
+  createdAt       DateTime   @default(now())
+  submission      Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+}
+
+// Theo FAQ-08, FAQ-09, FAQ-10: Một cặp (bài nộp, ràng buộc)
+model Finding {
+  id            String            @id @default(uuid()) @db.Uuid
+  submissionId  String            @db.Uuid
+  constraintId  String            @db.Uuid
+  source        FindingSource
+  verdict       ConstraintVerdict
+  unsureReason  UnsureReason?
+  evidenceJson  Json              // EvidenceLine[]
+  reason        String
+  isSampledPass Boolean           @default(false) // Mẫu 10% pass (FAQ-10)
+  taDecision    TaDecision        @default(PENDING)
+  reviewedById  String?           @db.Uuid
+  reviewedAt    DateTime?
+  submission    Submission        @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  constraint    Constraint        @relation(fields: [constraintId], references: [id], onDelete: Cascade)
+  appeal        Appeal?
+
+  @@unique([submissionId, constraintId])
+  @@index([taDecision])
+}
+
+// Theo FAQ-04, FAQ-11, FAQ-12
+model Grade {
+  id               String     @id @default(uuid()) @db.Uuid
+  labId            String     @db.Uuid
+  submissionId     String     @unique @db.Uuid
+  studentId        String     @db.Uuid
+  finalScore       Float
+  isManualOverride Boolean    @default(false)
+  overrideReason   String?
+  updatedAt        DateTime   @updatedAt
+  lab              Lab        @relation(fields: [labId], references: [id], onDelete: Cascade)
+  submission       Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([labId, studentId])
+}
+
+// Theo FAQ-13 & FAQ-14: Khiếu nại từng khoản trừ trong 7 ngày, không mở lại
+model Appeal {
+  id            String       @id @default(uuid()) @db.Uuid
+  findingId     String       @unique @db.Uuid // Mỗi khoản trừ chỉ khiếu nại 1 lần (FAQ-14)
+  studentId     String       @db.Uuid
+  studentReason String
+  status        AppealStatus @default(PENDING)
+  taResponse    String?
+  resolvedById  String?      @db.Uuid
+  createdAt     DateTime     @default(now())
+  resolvedAt    DateTime?
+  finding       Finding      @relation(fields: [findingId], references: [id], onDelete: Cascade)
+  student       User         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String   @db.Uuid
+  action     String
+  entityType String
+  entityId   String
+  beforeJson Json?
+  afterJson  Json?
+  reason     String?
+  createdAt  DateTime @default(now())
+  actor      User     @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+}
