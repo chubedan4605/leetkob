@@ -222,7 +222,9 @@ export interface ReviewQueueFindingDto {
     | "INVALID_SCHEMA"
     | "EVIDENCE_LINE_MISMATCH"
     | "TIMEOUT"
-    | "COST_BUDGET_EXCEEDED";
+    | "COST_BUDGET_EXCEEDED"
+    | "MODEL_OFF"
+    | "PROVIDER_ERROR";
   evidence: Array<{ line: number; text: string }>;
   reason: string;
   model: string;

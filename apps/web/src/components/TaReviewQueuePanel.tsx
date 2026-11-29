@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Code2, RefreshCw, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Code2, Lock, RefreshCw, ShieldAlert } from "lucide-react";
 import {
   ApiError,
   decideFindingApi,
@@ -26,7 +26,7 @@ function toQueueItem(dto: ReviewQueueFindingDto, lab: LabDto): ReviewQueueItem {
   );
   return {
     id: dto.id,
-    studentAnonLabel: `Bài nộp #${dto.submissionId.slice(0, 8)} (Accepted)`,
+    studentAnonLabel: `Bài nộp #${dto.submissionId.slice(0, 8)}`,
     constraintCode: dto.constraintCode ?? matchedConstraint?.code ?? dto.constraintId,
     constraintText: dto.constraintText ?? matchedConstraint?.description ?? "",
     deduction: dto.deduction ?? matchedConstraint?.deduction ?? 0,
@@ -40,7 +40,32 @@ function toQueueItem(dto: ReviewQueueFindingDto, lab: LabDto): ReviewQueueItem {
   };
 }
 
-function SourceCodePreview({
+function decisionBadge(decision: ReviewQueueItem["taDecision"]): { label: string; cls: string } {
+  switch (decision) {
+    case "APPROVED_VIOLATION":
+      return {
+        label: "Đã xác nhận trừ",
+        cls: "bg-[var(--verdict-wa-bg)] text-[var(--verdict-wa)]",
+      };
+    case "APPROVED_PASS":
+      return {
+        label: "Đã duyệt Pass",
+        cls: "bg-[var(--verdict-ac-bg)] text-[var(--verdict-ac)]",
+      };
+    case "REJECTED":
+      return {
+        label: "Đã bác (Pass)",
+        cls: "bg-[var(--verdict-info-bg)] text-[var(--verdict-info)]",
+      };
+    default:
+      return {
+        label: "Chờ TA duyệt",
+        cls: "bg-[var(--verdict-tle-bg)] text-[var(--verdict-tle)]",
+      };
+  }
+}
+
+function SourceCodeDiffViewer({
   sourceCode,
   highlightLines,
 }: {
@@ -50,23 +75,37 @@ function SourceCodePreview({
   const highlighted = new Set(highlightLines);
   const lines = sourceCode.split(/\r?\n/);
   return (
-    <pre className="mt-2 max-h-60 overflow-auto rounded-lg border border-slate-800 bg-slate-900 p-3 font-mono text-[11px] leading-relaxed">
-      {lines.map((lineText, idx) => {
-        const lineNum = idx + 1;
-        const isHit = highlighted.has(lineNum);
-        return (
-          <div
-            key={lineNum}
-            className={`flex gap-3 px-1.5 ${
-              isHit ? "rounded bg-amber-500/20 text-amber-200 font-semibold" : "text-slate-300"
-            }`}
-          >
-            <span className="w-8 select-none text-right text-slate-500">{lineNum}</span>
-            <span className="whitespace-pre">{lineText}</span>
-          </div>
-        );
-      })}
-    </pre>
+    <div className="mt-3 overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
+      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+        <span className="font-mono-code">submission.cpp</span>
+        <span className="font-mono-code tabular-nums">{lines.length} dòng</span>
+      </div>
+      <div className="font-mono-code max-h-64 overflow-auto py-1.5 text-[11px] leading-5">
+        {lines.map((lineText, idx) => {
+          const lineNum = idx + 1;
+          const isHit = highlighted.has(lineNum);
+          return (
+            <div
+              key={lineNum}
+              className={`flex px-3 ${
+                isHit
+                  ? "border-l-2 border-[var(--verdict-wa)] bg-[var(--verdict-wa-bg)] font-medium text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
+              <span
+                className={`w-8 shrink-0 select-none pr-3 text-right tabular-nums ${
+                  isHit ? "font-semibold text-[var(--verdict-wa)]" : "text-[var(--text-muted)]"
+                }`}
+              >
+                {lineNum}
+              </span>
+              <span className="whitespace-pre">{lineText}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -139,214 +178,299 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
     setPublishNotice(null);
     try {
       const res = await publishLabApi(lab.id);
-      setPublishNotice(`Đã công bố điểm lab lúc ${new Date(res.publishedAt).toLocaleString()}.`);
+      setPublishNotice(
+        `Đã công bố điểm lab lúc ${new Date(res.publishedAt).toLocaleString("vi-VN")}.`,
+      );
       onLabPublished();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Không thể Publish điểm.");
     }
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
-        <div>
-          <h2 className="text-lg font-semibold">
-            Hàng chờ duyệt TA — {lab.title} ({rawItems.length} kết quả)
-          </h2>
-          <p className="text-xs text-slate-400">
-            Tỉ lệ TA bác đề xuất LLM:{" "}
-            <strong>
-              {rejectionRate === null ? "Chưa có mẫu" : `${(rejectionRate * 100).toFixed(0)}%`}
-            </strong>{" "}
-            · Còn <strong>{publishState.pendingCount}</strong> mục chưa duyệt · Chi phí LLM lab:{" "}
-            <strong>
-              ${lab.spentCostUsd.toFixed(4)} / ${lab.maxCostUsd.toFixed(2)}
-            </strong>
-          </p>
-        </div>
+  const publishDisabledReason = lab.publishedAt
+    ? "Lab đã được công bố điểm"
+    : publishState.pendingCount > 0
+      ? `Đang khóa: còn ${publishState.pendingCount} mục chưa duyệt (FAQ-12)`
+      : !publishState.deadlinePassed
+        ? "Đang khóa: chỉ được Publish sau hạn nộp (FAQ-12)"
+        : "Sẵn sàng Publish điểm cả lab";
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg bg-slate-800 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setViewMode("grouped")}
-              className={`rounded-md px-3 py-1.5 font-medium ${
-                viewMode === "grouped" ? "bg-emerald-500 text-slate-950" : "text-slate-300"
-              }`}
-            >
-              4 Nhóm duyệt
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("all")}
-              className={`rounded-md px-3 py-1.5 font-medium ${
-                viewMode === "all" ? "bg-emerald-500 text-slate-950" : "text-slate-300"
-              }`}
-            >
-              Tất cả ({rawItems.length})
-            </button>
+  return (
+    <div className="space-y-5">
+      {/* Top Workbench Control Bar + Tabular Metrics Strip */}
+      <div className="oj-panel overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] px-5 py-4">
+          <div className="space-y-0.5">
+            <h2 className="text-lg font-bold tracking-tight">Hàng chờ duyệt TA — {lab.title}</h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Mọi verdict từ luật AST và LLM chỉ dừng ở hàng chờ này và tuyệt đối không tự đẩy ra
+              điểm sinh viên trước khi Publish (FAQ-09, FAQ-12).
+            </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void refreshQueue()}
-            disabled={loading}
-            className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:bg-slate-700"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Làm mới
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setViewMode("grouped")}
+                className={`oj-interactive rounded px-3 py-1 font-medium ${
+                  viewMode === "grouped"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                4 Nhóm duyệt
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("all")}
+                className={`oj-interactive rounded px-3 py-1 font-medium ${
+                  viewMode === "all"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Bảng ma trận ({rawItems.length})
+              </button>
+            </div>
 
-          <button
-            type="button"
-            disabled={!publishState.allowed || lab.publishedAt !== null}
-            title={
-              publishState.pendingCount > 0
-                ? "Bị khóa khi còn verdict chưa duyệt (FAQ-12 & Syllabus Rule)"
-                : !publishState.deadlinePassed
-                  ? "Chỉ Publish sau hạn nộp (FAQ-12)"
-                  : "Publish điểm cả lab"
-            }
-            onClick={() => void handlePublish()}
-            className="flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            {lab.publishedAt ? "Đã Publish" : "Publish điểm (FAQ-12)"}
-          </button>
+            <button
+              type="button"
+              onClick={() => void refreshQueue()}
+              disabled={loading}
+              className="oj-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Làm mới</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!publishState.allowed || lab.publishedAt !== null}
+              title={publishDisabledReason}
+              onClick={() => void handlePublish()}
+              className="oj-btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs"
+            >
+              {publishState.allowed || lab.publishedAt ? (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              ) : (
+                <Lock className="h-3.5 w-3.5" />
+              )}
+              <span>{lab.publishedAt ? "Đã Publish" : "Publish điểm (FAQ-12)"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Clean 4-cell Tabular Stats Row */}
+        <div className="grid grid-cols-2 divide-y divide-[var(--border-subtle)] bg-[var(--bg-inset)] text-xs sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-5 py-3">
+            <div className="text-[11px] text-[var(--text-muted)]">Tổng cặp kiểm tra</div>
+            <div className="font-mono-code mt-0.5 text-base font-semibold tabular-nums">
+              {rawItems.length}
+            </div>
+          </div>
+          <div className="px-5 py-3">
+            <div className="text-[11px] text-[var(--text-muted)]">Đang chờ TA quyết</div>
+            <div
+              className={`font-mono-code mt-0.5 text-base font-semibold tabular-nums ${
+                publishState.pendingCount > 0
+                  ? "text-[var(--verdict-tle)]"
+                  : "text-[var(--verdict-ac)]"
+              }`}
+            >
+              {publishState.pendingCount}
+            </div>
+          </div>
+          <div className="px-5 py-3">
+            <div className="text-[11px] text-[var(--text-muted)]">Tỉ lệ TA bác đề xuất LLM</div>
+            <div className="font-mono-code mt-0.5 text-base font-semibold tabular-nums">
+              {rejectionRate === null ? "Chưa có mẫu" : `${(rejectionRate * 100).toFixed(0)}%`}
+            </div>
+          </div>
+          <div className="px-5 py-3">
+            <div className="text-[11px] text-[var(--text-muted)]">Chi phí LLM của lab</div>
+            <div className="font-mono-code mt-0.5 text-base font-semibold tabular-nums">
+              ${lab.spentCostUsd.toFixed(4)} / ${lab.maxCostUsd.toFixed(2)}
+            </div>
+          </div>
         </div>
       </div>
 
       {error && (
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300">
+        <div
+          role="alert"
+          className="rounded-[var(--radius-sm)] border border-[var(--verdict-wa)] bg-[var(--verdict-wa-bg)] px-4 py-3 text-xs text-[var(--verdict-wa)]"
+        >
           {error}
         </div>
       )}
       {publishNotice && (
-        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+        <div className="rounded-[var(--radius-sm)] border border-[var(--verdict-ac)] bg-[var(--verdict-ac-bg)] px-4 py-3 text-xs text-[var(--verdict-ac)]">
           {publishNotice}
         </div>
       )}
 
       {rawItems.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900 p-8 text-center text-sm text-slate-400">
-          Chưa có bài nộp Accepted nào được kiểm tra ràng buộc cho lab này.
+        <div className="oj-panel px-6 py-14 text-center text-sm text-[var(--text-secondary)]">
+          Chưa có bài nộp Accepted nào được đưa vào hàng chờ duyệt cho lab này.
         </div>
       ) : viewMode === "all" ? (
-        /* Full Submission x Constraint matrix (Criterion 1 verification) */
-        <section className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900 p-5">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 text-slate-400">
-              <tr>
-                <th className="pb-2 pr-4">Bài nộp</th>
-                <th className="pb-2 pr-4">Ràng buộc</th>
-                <th className="pb-2 pr-4">Nguồn</th>
-                <th className="pb-2 pr-4">Verdict</th>
-                <th className="pb-2 pr-4">Bằng chứng (Evidence lines)</th>
-                <th className="pb-2 pr-4">Mức trừ TA chọn</th>
-                <th className="pb-2">Quyết định TA</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {queueItems.map((item) => {
-                const raw = rawById.get(item.id);
-                return (
-                  <tr key={item.id} className="align-top">
-                    <td className="py-3 pr-4 font-mono text-slate-200">{item.studentAnonLabel}</td>
-                    <td className="py-3 pr-4">
-                      <div className="font-semibold text-slate-200">{item.constraintCode}</div>
-                      <div className="text-slate-400">{item.constraintText}</div>
-                    </td>
-                    <td className="py-3 pr-4">{item.source}</td>
-                    <td className="py-3 pr-4">
-                      <span
-                        className={`rounded px-2 py-0.5 font-semibold ${
-                          item.verdict === "violation"
-                            ? "bg-rose-500/20 text-rose-300"
-                            : item.verdict === "unsure"
-                              ? "bg-amber-500/20 text-amber-300"
-                              : "bg-emerald-500/20 text-emerald-300"
-                        }`}
-                      >
-                        {item.verdict}
-                      </span>
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-[11px] text-amber-200">
-                      {item.evidence.length === 0 ? (
-                        <span className="text-slate-500">—</span>
-                      ) : (
-                        item.evidence.map((ev) => (
-                          <div key={ev.line}>
-                            L{ev.line}: {ev.text}
-                          </div>
-                        ))
-                      )}
-                      {raw?.sourceCode && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
-                          }
-                          className="mt-1 inline-flex items-center gap-1 text-sky-400 hover:underline"
+        /* Matrix Table View (Submission x Constraint) */
+        <section className="oj-panel overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)]">
+                  <th className="px-4 py-3 font-medium">Bài nộp</th>
+                  <th className="px-4 py-3 font-medium">Ràng buộc</th>
+                  <th className="px-4 py-3 font-medium">Nguồn</th>
+                  <th className="px-4 py-3 font-medium">Verdict</th>
+                  <th className="px-4 py-3 font-medium">Bằng chứng</th>
+                  <th className="px-4 py-3 text-right font-medium">Mức trừ</th>
+                  <th className="px-4 py-3 font-medium">Quyết định TA</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {queueItems.map((item) => {
+                  const raw = rawById.get(item.id);
+                  const dec = decisionBadge(item.taDecision);
+                  return (
+                    <tr key={item.id} className="align-top">
+                      <td className="font-mono-code px-4 py-3 font-medium text-[var(--text-primary)]">
+                        {item.studentAnonLabel}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-mono-code font-semibold text-[var(--text-primary)]">
+                          {item.constraintCode}
+                        </div>
+                        <div className="mt-0.5 max-w-xs text-[var(--text-secondary)]">
+                          {item.constraintText}
+                        </div>
+                      </td>
+                      <td className="font-mono-code px-4 py-3 text-[var(--text-secondary)]">
+                        {item.source}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`font-mono-code rounded px-2 py-0.5 font-semibold ${
+                            item.verdict === "violation"
+                              ? "bg-[var(--verdict-wa-bg)] text-[var(--verdict-wa)]"
+                              : item.verdict === "unsure"
+                                ? "bg-[var(--verdict-tle-bg)] text-[var(--verdict-tle)]"
+                                : "bg-[var(--verdict-ac-bg)] text-[var(--verdict-ac)]"
+                          }`}
                         >
-                          <Code2 className="h-3 w-3" /> Xem code
-                        </button>
-                      )}
-                      {expandedCodeId === item.id && raw?.sourceCode && (
-                        <SourceCodePreview
-                          sourceCode={raw.sourceCode}
-                          highlightLines={item.evidence.map((e) => e.line)}
-                        />
-                      )}
-                    </td>
-                    <td className="py-3 pr-4 font-semibold text-rose-300">-{item.deduction}đ</td>
-                    <td className="py-3 text-slate-300">{item.taDecision}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                          {item.verdict}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        {item.evidence.length === 0 ? (
+                          <span className="text-[var(--text-muted)]">—</span>
+                        ) : (
+                          <div className="font-mono-code space-y-1 text-[11px] text-[var(--text-primary)]">
+                            {item.evidence.map((ev) => (
+                              <div
+                                key={ev.line}
+                                className="rounded bg-[var(--bg-inset)] px-2 py-0.5"
+                              >
+                                <span className="text-[var(--verdict-wa)]">L{ev.line}:</span>{" "}
+                                {ev.text}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {raw?.sourceCode && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
+                            }
+                            className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--verdict-info)] hover:underline"
+                          >
+                            <Code2 className="h-3 w-3" />
+                            <span>
+                              {expandedCodeId === item.id ? "Ẩn mã nguồn" : "Xem mã nguồn"}
+                            </span>
+                          </button>
+                        )}
+                        {expandedCodeId === item.id && raw?.sourceCode && (
+                          <SourceCodeDiffViewer
+                            sourceCode={raw.sourceCode}
+                            highlightLines={item.evidence.map((e) => e.line)}
+                          />
+                        )}
+                      </td>
+                      <td className="font-mono-code px-4 py-3 text-right font-semibold text-[var(--verdict-wa)] tabular-nums">
+                        -{item.deduction}đ
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
+                          {dec.label}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </section>
       ) : (
-        <div className="space-y-6">
-          {/* Group 1: Hard Rule Violations (Batch Approve Allowed) */}
-          <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-rose-300">
-                1. Luật cứng AST: Vi phạm danh sách cấm ({grouped.hardRuleViolations.length})
-              </h3>
+        /* 4 Anti-Rubber-Stamping Review Groups (Proposal Section 2.5) */
+        <div className="space-y-5">
+          {/* Group 1: Hard Rule AST Violations (Batch approve allowed) */}
+          <section className="oj-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] px-5 py-3">
+              <div className="flex items-center gap-2">
+                <span className="font-mono-code rounded bg-[var(--verdict-wa-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--verdict-wa)]">
+                  Nhóm 1
+                </span>
+                <h3 className="text-sm font-semibold">
+                  Luật cứng AST: Vi phạm danh sách cấm ({grouped.hardRuleViolations.length})
+                </h3>
+              </div>
               {grouped.hardRuleViolations.some((i) => i.taDecision === "PENDING") && (
                 <button
                   type="button"
                   onClick={() => void batchApproveHardRules()}
-                  className="rounded bg-slate-800 px-3 py-1 text-xs font-medium text-emerald-300 hover:bg-slate-700"
+                  className="oj-btn-secondary px-3 py-1 text-xs"
                 >
                   Duyệt cả nhóm luật cứng
                 </button>
               )}
             </div>
-            <div className="space-y-2">
-              {grouped.hardRuleViolations.map((item) => {
-                const raw = rawById.get(item.id);
-                return (
-                  <div
-                    key={item.id}
-                    className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-semibold">{item.studentAnonLabel}</span> ·{" "}
-                        <span className="text-rose-400">
-                          {item.constraintCode} (-{item.deduction}đ)
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-slate-400">{item.taDecision}</span>
+
+            {grouped.hardRuleViolations.length === 0 ? (
+              <p className="px-5 py-4 text-xs text-[var(--text-muted)]">
+                Không có vi phạm luật cứng AST nào.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {grouped.hardRuleViolations.map((item) => {
+                  const raw = rawById.get(item.id);
+                  const dec = decisionBadge(item.taDecision);
+                  return (
+                    <div key={item.id} className="space-y-2.5 px-5 py-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                            {item.studentAnonLabel}
+                          </span>
+                          <span className="font-mono-code rounded bg-[var(--verdict-wa-bg)] px-2 py-0.5 font-semibold text-[var(--verdict-wa)] tabular-nums">
+                            {item.constraintCode} (-{item.deduction}đ)
+                          </span>
+                          <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
+                            {dec.label}
+                          </span>
+                        </div>
+
                         {item.taDecision === "PENDING" && (
-                          <>
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
                               disabled={busyId === item.id}
                               onClick={() => void submitDecision(item.id, "APPROVED_VIOLATION")}
-                              className="rounded bg-rose-500/20 px-2.5 py-1 font-medium text-rose-300 hover:bg-rose-500/30"
+                              className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-wa)] bg-[var(--verdict-wa-bg)] px-3 py-1 font-medium text-[var(--verdict-wa)] hover:opacity-90 disabled:opacity-40"
                             >
                               Xác nhận trừ
                             </button>
@@ -354,236 +478,322 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
                               type="button"
                               disabled={busyId === item.id}
                               onClick={() => void submitDecision(item.id, "REJECTED")}
-                              className="rounded bg-slate-800 px-2.5 py-1 font-medium text-slate-200 hover:bg-slate-700"
+                              className="oj-btn-secondary px-3 py-1 text-xs"
                             >
                               Bác (Pass)
                             </button>
-                          </>
+                          </div>
                         )}
                       </div>
+
+                      {item.evidence.map((ev) => (
+                        <div
+                          key={ev.line}
+                          className="font-mono-code border-l-2 border-[var(--verdict-wa)] bg-[var(--bg-inset)] px-3 py-1.5 text-[11px] text-[var(--text-primary)]"
+                        >
+                          <span className="mr-2 text-[var(--verdict-wa)]">Dòng {ev.line}:</span>
+                          {ev.text}
+                        </div>
+                      ))}
+
+                      {raw?.sourceCode && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--verdict-info)] hover:underline"
+                          >
+                            <Code2 className="h-3.5 w-3.5" />
+                            <span>
+                              {expandedCodeId === item.id
+                                ? "Ẩn mã nguồn"
+                                : "Xem mã nguồn đối chiếu"}
+                            </span>
+                          </button>
+                          {expandedCodeId === item.id && (
+                            <SourceCodeDiffViewer
+                              sourceCode={raw.sourceCode}
+                              highlightLines={item.evidence.map((e) => e.line)}
+                            />
+                          )}
+                        </div>
+                      )}
                     </div>
-                    {item.evidence.map((ev) => (
-                      <pre
-                        key={ev.line}
-                        className="rounded bg-slate-900 px-2 py-1 font-mono text-amber-200"
-                      >
-                        Dòng {ev.line}: {ev.text}
-                      </pre>
-                    ))}
-                    {raw?.sourceCode && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
-                        }
-                        className="inline-flex items-center gap-1 text-sky-400 hover:underline"
-                      >
-                        <Code2 className="h-3.5 w-3.5" />
-                        {expandedCodeId === item.id ? "Ẩn mã nguồn" : "Xem mã nguồn đối chiếu"}
-                      </button>
-                    )}
-                    {expandedCodeId === item.id && raw?.sourceCode && (
-                      <SourceCodePreview
-                        sourceCode={raw.sourceCode}
-                        highlightLines={item.evidence.map((e) => e.line)}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
-          {/* Group 2: LLM Semantic Violations (STRICTLY NO Approve All button!) */}
-          <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-amber-300">
-                2. Mô hình LLM: Đề xuất vi phạm ngữ nghĩa ({grouped.llmViolations.length})
-              </h3>
-              <span className="flex items-center gap-1 text-xs text-slate-400">
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
-                Không có &ldquo;Duyệt tất cả&rdquo; — bắt buộc xem từng bằng chứng
+          {/* Group 2: LLM Semantic Violations — STRICTLY NO Approve All button! */}
+          <section className="oj-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] px-5 py-3">
+              <div className="flex items-center gap-2">
+                <span className="font-mono-code rounded bg-[var(--verdict-tle-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--verdict-tle)]">
+                  Nhóm 2
+                </span>
+                <h3 className="text-sm font-semibold">
+                  Mô hình LLM: Đề xuất vi phạm ngữ nghĩa ({grouped.llmViolations.length})
+                </h3>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                <ShieldAlert className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Không có nút Duyệt tất cả — đối chiếu từng bằng chứng</span>
               </span>
             </div>
-            <div className="space-y-3">
-              {grouped.llmViolations.map((item) => {
-                const raw = rawById.get(item.id);
-                return (
-                  <div
-                    key={item.id}
-                    className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-4 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-semibold">{item.studentAnonLabel}</span> ·{" "}
-                        <span className="text-amber-400">
-                          {item.constraintCode} (-{item.deduction}đ)
-                        </span>{" "}
-                        · <span className="text-slate-400">{item.taDecision}</span>
+
+            {grouped.llmViolations.length === 0 ? (
+              <p className="px-5 py-4 text-xs text-[var(--text-muted)]">
+                Không có đề xuất vi phạm ngữ nghĩa nào từ LLM.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {grouped.llmViolations.map((item) => {
+                  const raw = rawById.get(item.id);
+                  const dec = decisionBadge(item.taDecision);
+                  return (
+                    <div key={item.id} className="space-y-2.5 px-5 py-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                            {item.studentAnonLabel}
+                          </span>
+                          <span className="font-mono-code rounded bg-[var(--verdict-tle-bg)] px-2 py-0.5 font-semibold text-[var(--verdict-tle)] tabular-nums">
+                            {item.constraintCode} (-{item.deduction}đ)
+                          </span>
+                          <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
+                            {dec.label}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => void submitDecision(item.id, "APPROVED_VIOLATION")}
+                            className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-wa)] bg-[var(--verdict-wa-bg)] px-3 py-1 font-medium text-[var(--verdict-wa)] hover:opacity-90 disabled:opacity-40"
+                          >
+                            Xác nhận trừ
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => void submitDecision(item.id, "REJECTED")}
+                            className="oj-btn-secondary px-3 py-1 text-xs"
+                          >
+                            Bác đề xuất (Pass)
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={busyId === item.id}
-                          onClick={() => void submitDecision(item.id, "APPROVED_VIOLATION")}
-                          className="rounded bg-rose-500/20 px-3 py-1 font-medium text-rose-300 hover:bg-rose-500/30"
+
+                      <p className="leading-relaxed text-[var(--text-secondary)]">{item.reason}</p>
+
+                      {item.evidence.map((ev) => (
+                        <div
+                          key={ev.line}
+                          className="font-mono-code border-l-2 border-[var(--accent)] bg-[var(--bg-inset)] px-3 py-1.5 text-[11px] text-[var(--text-primary)]"
                         >
-                          Xác nhận trừ
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === item.id}
-                          onClick={() => void submitDecision(item.id, "REJECTED")}
-                          className="rounded bg-slate-800 px-3 py-1 font-medium text-slate-200 hover:bg-slate-700"
-                        >
-                          Bác đề xuất (Pass)
-                        </button>
-                      </div>
+                          <span className="mr-2 text-[var(--accent)]">Dòng {ev.line}:</span>
+                          {ev.text}
+                        </div>
+                      ))}
+
+                      {raw?.sourceCode && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--verdict-info)] hover:underline"
+                          >
+                            <Code2 className="h-3.5 w-3.5" />
+                            <span>
+                              {expandedCodeId === item.id
+                                ? "Ẩn mã nguồn"
+                                : "Xem mã nguồn đối chiếu"}
+                            </span>
+                          </button>
+                          {expandedCodeId === item.id && (
+                            <SourceCodeDiffViewer
+                              sourceCode={raw.sourceCode}
+                              highlightLines={item.evidence.map((e) => e.line)}
+                            />
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <p className="text-slate-300">{item.reason}</p>
-                    {item.evidence.map((ev) => (
-                      <pre
-                        key={ev.line}
-                        className="rounded bg-slate-900 px-2 py-1 font-mono text-amber-200"
-                      >
-                        Dòng {ev.line}: {ev.text}
-                      </pre>
-                    ))}
-                    {raw?.sourceCode && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
-                        }
-                        className="inline-flex items-center gap-1 text-sky-400 hover:underline"
-                      >
-                        <Code2 className="h-3.5 w-3.5" />
-                        {expandedCodeId === item.id ? "Ẩn mã nguồn" : "Xem mã nguồn đối chiếu"}
-                      </button>
-                    )}
-                    {expandedCodeId === item.id && raw?.sourceCode && (
-                      <SourceCodePreview
-                        sourceCode={raw.sourceCode}
-                        highlightLines={item.evidence.map((e) => e.line)}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
-          {/* Group 3: Unsure Items (Mandatory explicit Pass or Violation + line, FAQ-09) */}
-          <section className="rounded-xl border border-amber-500/30 bg-slate-900 p-5">
-            <div className="mb-3 flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-amber-400" />
-              <h3 className="text-sm font-semibold text-amber-200">
-                3. Cần TA quyết định thủ công — Unsure ({grouped.unsureItems.length}) (FAQ-09)
-              </h3>
+          {/* Group 3: Unsure Items (Mandatory explicit Pass or Violation + line — FAQ-09) */}
+          <section className="oj-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] px-5 py-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-[var(--verdict-tle)]" />
+                <h3 className="text-sm font-semibold">
+                  Nhóm 3: Cần TA quyết định thủ công — Unsure ({grouped.unsureItems.length})
+                  (FAQ-09)
+                </h3>
+              </div>
+              <span className="text-xs text-[var(--text-muted)]">
+                Unsure không bao giờ tự thành khoản trừ
+              </span>
             </div>
-            <div className="space-y-3">
-              {grouped.unsureItems.map((item) => {
-                const raw = rawById.get(item.id);
-                const lineVal = unsureLineInput[item.id] ?? "";
-                return (
-                  <div
-                    key={item.id}
-                    className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-4 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-semibold">{item.studentAnonLabel}</span> ·{" "}
-                        <span className="text-amber-300">
-                          {item.constraintCode} (-{item.deduction}đ)
-                        </span>{" "}
-                        ·{" "}
-                        <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
-                          {item.unsureReason ?? "MODEL_RETURNED_UNSURE"}
-                        </span>{" "}
-                        · <span className="text-slate-400">{item.taDecision}</span>
+
+            {grouped.unsureItems.length === 0 ? (
+              <p className="px-5 py-4 text-xs text-[var(--text-muted)]">
+                Không có mục unsure nào cần xử lý.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {grouped.unsureItems.map((item) => {
+                  const raw = rawById.get(item.id);
+                  const lineVal = unsureLineInput[item.id] ?? "";
+                  const dec = decisionBadge(item.taDecision);
+                  return (
+                    <div key={item.id} className="space-y-2.5 px-5 py-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                            {item.studentAnonLabel}
+                          </span>
+                          <span className="font-mono-code rounded bg-[var(--bg-hover)] px-2 py-0.5 font-semibold tabular-nums">
+                            {item.constraintCode} (-{item.deduction}đ)
+                          </span>
+                          <span className="font-mono-code rounded bg-[var(--verdict-tle-bg)] px-2 py-0.5 text-[11px] text-[var(--verdict-tle)]">
+                            {item.unsureReason ?? "MODEL_RETURNED_UNSURE"}
+                          </span>
+                          <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
+                            {dec.label}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            placeholder="Dòng bằng chứng..."
+                            value={lineVal}
+                            onChange={(e) =>
+                              setUnsureLineInput((p) => ({ ...p, [item.id]: e.target.value }))
+                            }
+                            className="oj-input font-mono-code w-36 px-2.5 py-1 text-xs tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={!lineVal || busyId === item.id}
+                            onClick={() =>
+                              void submitDecision(item.id, "APPROVED_VIOLATION", Number(lineVal))
+                            }
+                            className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-wa)] bg-[var(--verdict-wa-bg)] px-3 py-1 font-medium text-[var(--verdict-wa)] disabled:opacity-40"
+                          >
+                            Kết luận Vi phạm
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => void submitDecision(item.id, "APPROVED_PASS")}
+                            className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-ac)] bg-[var(--verdict-ac-bg)] px-3 py-1 font-medium text-[var(--verdict-ac)] disabled:opacity-40"
+                          >
+                            Kết luận Đạt (Pass)
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          placeholder="Số dòng bằng chứng..."
-                          value={lineVal}
-                          onChange={(e) =>
-                            setUnsureLineInput((p) => ({ ...p, [item.id]: e.target.value }))
-                          }
-                          className="w-40 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
-                        />
-                        <button
-                          type="button"
-                          disabled={!lineVal || busyId === item.id}
-                          onClick={() =>
-                            void submitDecision(item.id, "APPROVED_VIOLATION", Number(lineVal))
-                          }
-                          className="rounded bg-rose-500/20 px-3 py-1 font-medium text-rose-300 disabled:opacity-40"
-                        >
-                          Kết luận Vi phạm
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === item.id}
-                          onClick={() => void submitDecision(item.id, "APPROVED_PASS")}
-                          className="rounded bg-emerald-500/20 px-3 py-1 font-medium text-emerald-300"
-                        >
-                          Kết luận Đạt (Pass)
-                        </button>
-                      </div>
+
+                      <p className="leading-relaxed text-[var(--text-secondary)]">{item.reason}</p>
+
+                      {raw?.sourceCode && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--verdict-info)] hover:underline"
+                          >
+                            <Code2 className="h-3.5 w-3.5" />
+                            <span>
+                              {expandedCodeId === item.id
+                                ? "Ẩn mã nguồn"
+                                : "Xem mã nguồn để chỉ dòng bằng chứng"}
+                            </span>
+                          </button>
+                          {expandedCodeId === item.id && (
+                            <SourceCodeDiffViewer
+                              sourceCode={raw.sourceCode}
+                              highlightLines={item.evidence.map((e) => e.line)}
+                            />
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <p className="text-slate-300">{item.reason}</p>
-                    {raw?.sourceCode && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
-                        }
-                        className="inline-flex items-center gap-1 text-sky-400 hover:underline"
-                      >
-                        <Code2 className="h-3.5 w-3.5" />
-                        {expandedCodeId === item.id ? "Ẩn mã nguồn" : "Xem mã nguồn đối chiếu"}
-                      </button>
-                    )}
-                    {expandedCodeId === item.id && raw?.sourceCode && (
-                      <SourceCodePreview
-                        sourceCode={raw.sourceCode}
-                        highlightLines={item.evidence.map((e) => e.line)}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Group 4: 10% Random Pass Sample (FAQ-10) */}
-          <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <h3 className="mb-3 text-sm font-semibold text-emerald-300">
-              4. Mẫu kiểm toán 10% bài Pass ({grouped.sampledPasses.length}) (FAQ-10)
-            </h3>
-            <div className="space-y-2">
-              {grouped.sampledPasses.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs"
-                >
-                  <div>
-                    <span className="font-semibold">{item.studentAnonLabel}</span> ·{" "}
-                    <span>{item.constraintCode}</span> — {item.reason}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyId === item.id}
-                    onClick={() => void submitDecision(item.id, "APPROVED_PASS")}
-                    className="rounded bg-emerald-500/20 px-3 py-1 font-medium text-emerald-300"
-                  >
-                    Xác nhận Pass ({item.taDecision})
-                  </button>
-                </div>
-              ))}
+          <section className="oj-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] px-5 py-3">
+              <div className="flex items-center gap-2">
+                <span className="font-mono-code rounded bg-[var(--verdict-ac-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--verdict-ac)]">
+                  Nhóm 4
+                </span>
+                <h3 className="text-sm font-semibold">
+                  Mẫu kiểm toán 10% bài Pass ({grouped.sampledPasses.length}) (FAQ-10)
+                </h3>
+              </div>
             </div>
+
+            {grouped.sampledPasses.length === 0 ? (
+              <p className="px-5 py-4 text-xs text-[var(--text-muted)]">
+                Chưa có mẫu kiểm toán 10% bài Pass nào.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {grouped.sampledPasses.map((item) => {
+                  const dec = decisionBadge(item.taDecision);
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                          {item.studentAnonLabel}
+                        </span>
+                        <span className="font-mono-code rounded bg-[var(--bg-hover)] px-1.5 py-0.5">
+                          {item.constraintCode}
+                        </span>
+                        <span className="text-[var(--text-secondary)]">{item.reason}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
+                          {dec.label}
+                        </span>
+                        {item.taDecision === "PENDING" && (
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => void submitDecision(item.id, "APPROVED_PASS")}
+                            className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-ac)] bg-[var(--verdict-ac-bg)] px-3 py-1 font-medium text-[var(--verdict-ac)]"
+                          >
+                            Xác nhận Pass
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
       )}

@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import { FileCode2, LogOut, Plus } from "lucide-react";
+import {
+  ChevronRight,
+  ClipboardCheck,
+  Code2,
+  ListChecks,
+  LogOut,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+} from "lucide-react";
 import { CreateLabForm } from "./components/CreateLabForm.js";
 import { LoginView } from "./components/LoginView.js";
 import { StudentLabWorkspace } from "./components/StudentLabWorkspace.js";
@@ -13,12 +23,35 @@ import {
   type LabDto,
 } from "./lib/api.js";
 
+type ActiveView = "problems" | "workspace" | "create";
+
+function getInitialTheme(): "dark" | "light" {
+  try {
+    const saved = localStorage.getItem("leetkob_theme");
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return "dark";
+}
+
 export function App() {
+  const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [labs, setLabs] = useState<LabDto[]>([]);
   const [selectedLabId, setSelectedLabId] = useState<string | null>(null);
-  const [creatingLab, setCreatingLab] = useState(false);
+  const [activeView, setActiveView] = useState<ActiveView>("problems");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("leetkob_theme", theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
 
   async function loadLabs(preferredId?: string): Promise<void> {
     try {
@@ -51,10 +84,14 @@ export function App() {
       .finally(() => setCheckingAuth(false));
   }, []);
 
+  function toggleTheme(): void {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }
+
   function handleLoginSuccess(token: string, loggedInUser: AuthUser): void {
     setStoredToken(token);
     setUser(loggedInUser);
-    setCreatingLab(false);
+    setActiveView("problems");
     void loadLabs();
   }
 
@@ -63,118 +100,350 @@ export function App() {
     setUser(null);
     setLabs([]);
     setSelectedLabId(null);
-    setCreatingLab(false);
+    setActiveView("problems");
   }
 
   if (checkingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
-        Đang tải phiên đăng nhập LeeTKOB...
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]">
+        Đang tải phiên làm việc LeeTKOB...
       </div>
     );
   }
 
   if (!user) {
-    return <LoginView onSuccess={handleLoginSuccess} />;
+    return <LoginView onSuccess={handleLoginSuccess} theme={theme} onToggleTheme={toggleTheme} />;
   }
 
   const isStaff = user.role === "TA" || user.role === "ADMIN";
   const selectedLab = labs.find((l) => l.id === selectedLabId) ?? null;
+  const filteredLabs = labs.filter((lab) =>
+    lab.title.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+  );
+
+  function openLab(labId: string): void {
+    setSelectedLabId(labId);
+    setActiveView("workspace");
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/80 px-6 py-4">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <FileCode2 className="h-6 w-6 text-emerald-400" />
-            <div>
-              <h1 className="text-lg font-bold tracking-tight">LeeTKOB</h1>
-              <p className="text-xs text-slate-400">
-                {user.fullName} ({user.email}) ·{" "}
-                <span className="font-semibold text-emerald-400">{user.role}</span>
-                {user.classes.length > 0 && ` · Lớp: ${user.classes.map((c) => c.code).join(", ")}`}
-              </p>
-            </div>
-          </div>
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* Slim sticky OJ Forum Header (52px) */}
+      <header className="sticky top-0 z-20 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex h-full items-center gap-6">
+            <button
+              type="button"
+              onClick={() => setActiveView("problems")}
+              className="flex items-center gap-2.5 text-left"
+            >
+              <span className="font-mono-code inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--accent)] text-xs font-bold text-[var(--accent-ink)]">
+                LK
+              </span>
+              <span className="text-sm font-bold tracking-tight">LeeTKOB</span>
+            </button>
 
-          <div className="flex items-center gap-2">
-            {isStaff && (
+            {/* Forum-style horizontal nav tabs with bottom indicator */}
+            <nav aria-label="Điều hướng chính" className="flex h-full items-center gap-1">
               <button
                 type="button"
-                onClick={() => setCreatingLab((v) => !v)}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                onClick={() => setActiveView("problems")}
+                className={`oj-interactive relative flex h-full items-center gap-1.5 px-3 text-xs font-medium ${
+                  activeView === "problems"
+                    ? "text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
               >
-                <Plus className="h-4 w-4" /> Tạo Lab mới
+                <ListChecks className="h-3.5 w-3.5" />
+                <span>Danh sách bài tập</span>
+                <span className="font-mono-code rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] tabular-nums">
+                  {labs.length}
+                </span>
+                {activeView === "problems" && (
+                  <span className="absolute inset-x-2 bottom-0 h-0.5 bg-[var(--accent)]" />
+                )}
               </button>
+
+              {selectedLab && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView("workspace")}
+                  className={`oj-interactive relative flex h-full items-center gap-1.5 px-3 text-xs font-medium ${
+                    activeView === "workspace"
+                      ? "text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {isStaff ? (
+                    <ClipboardCheck className="h-3.5 w-3.5" />
+                  ) : (
+                    <Code2 className="h-3.5 w-3.5" />
+                  )}
+                  <span className="max-w-44 truncate">{selectedLab.title}</span>
+                  {activeView === "workspace" && (
+                    <span className="absolute inset-x-2 bottom-0 h-0.5 bg-[var(--accent)]" />
+                  )}
+                </button>
+              )}
+
+              {isStaff && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView("create")}
+                  className={`oj-interactive relative flex h-full items-center gap-1.5 px-3 text-xs font-medium ${
+                    activeView === "create"
+                      ? "text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tạo Lab</span>
+                  {activeView === "create" && (
+                    <span className="absolute inset-x-2 bottom-0 h-0.5 bg-[var(--accent)]" />
+                  )}
+                </button>
+              )}
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {user.classes.length > 0 && (
+              <span className="font-mono-code hidden rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 text-[11px] text-[var(--text-secondary)] md:inline-block">
+                {user.classes.map((c) => c.code).join(", ")}
+              </span>
             )}
+
+            <div className="hidden items-center gap-2 border-l border-[var(--border-subtle)] pl-3 sm:flex">
+              <span className="text-xs font-medium text-[var(--text-primary)]">
+                {user.fullName}
+              </span>
+              <span className="font-mono-code rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
+                {user.role}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="oj-btn-secondary inline-flex h-8 w-8 items-center justify-center"
+              aria-label="Đổi giao diện Sáng / Tối"
+              title="Đổi giao diện Sáng / Tối"
+            >
+              {theme === "dark" ? (
+                <Sun className="h-3.5 w-3.5" />
+              ) : (
+                <Moon className="h-3.5 w-3.5" />
+              )}
+            </button>
+
             <button
               type="button"
               onClick={handleLogout}
-              className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300 hover:bg-slate-700"
+              className="oj-btn-secondary inline-flex h-8 items-center gap-1.5 px-2.5 text-xs"
             >
-              <LogOut className="h-3.5 w-3.5" /> Đăng xuất
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Đăng xuất</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
-        {creatingLab && isStaff ? (
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {activeView === "create" && isStaff ? (
           <CreateLabForm
             classes={user.classes}
             onCreated={(newLab) => {
-              setCreatingLab(false);
+              setSelectedLabId(newLab.id);
+              setActiveView("workspace");
               void loadLabs(newLab.id);
             }}
-            onCancel={() => setCreatingLab(false)}
+            onCancel={() => setActiveView(selectedLab ? "workspace" : "problems")}
           />
+        ) : activeView === "workspace" && selectedLab ? (
+          <div className="space-y-4">
+            {/* Compact breadcrumb & quick lab switcher */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                <button
+                  type="button"
+                  onClick={() => setActiveView("problems")}
+                  className="hover:text-[var(--text-primary)] hover:underline"
+                >
+                  Danh sách bài tập
+                </button>
+                <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span className="font-medium text-[var(--text-primary)]">{selectedLab.title}</span>
+              </div>
+
+              {labs.length > 1 && (
+                <select
+                  aria-label="Chuyển nhanh bài lab"
+                  value={selectedLab.id}
+                  onChange={(e) => setSelectedLabId(e.target.value)}
+                  className="oj-input px-2.5 py-1 text-xs"
+                >
+                  {labs.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {isStaff ? (
+              <TaReviewQueuePanel
+                lab={selectedLab}
+                onLabPublished={() => void loadLabs(selectedLab.id)}
+              />
+            ) : (
+              <StudentLabWorkspace lab={selectedLab} />
+            )}
+          </div>
         ) : (
-          <>
-            {/* Lab selector bar */}
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-400">Danh sách Lab:</span>
-                {labs.length === 0 ? (
-                  <span className="text-xs text-slate-500">
-                    {isStaff
-                      ? 'Chưa có lab nào — bấm "Tạo Lab mới" để tạo lab.'
-                      : "Chưa có lab nào mở trong lớp của bạn."}
-                  </span>
-                ) : (
-                  labs.map((lab) => (
-                    <button
-                      key={lab.id}
-                      type="button"
-                      onClick={() => setSelectedLabId(lab.id)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                        selectedLab?.id === lab.id
-                          ? "bg-emerald-500 text-slate-950"
-                          : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                      }`}
-                    >
-                      {lab.title}
-                    </button>
-                  ))
+          /* Problemset Forum Table View (LeetCode / Codeforces / AtCoder inspired) */
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h1 className="text-xl font-bold tracking-tight">Danh sách bài tập C++17</h1>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  {isStaff
+                    ? "Chọn một bài lab để mở hàng chờ duyệt ràng buộc hoặc tạo bài tập mới cho lớp phụ trách."
+                    : "Chọn một bài lab để xem đề, danh sách ràng buộc và nộp mã nguồn C++17 trước hạn."}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Tìm tên lab..."
+                    className="oj-input w-56 py-1.5 pl-8 pr-3 text-xs"
+                  />
+                </div>
+                {isStaff && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveView("create")}
+                    className="oj-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tạo Lab mới</span>
+                  </button>
                 )}
               </div>
-              {selectedLab && (
-                <span className="text-xs text-slate-400">
-                  {selectedLab.constraints.length} ràng buộc · {selectedLab.totalTestCases} test
-                  cases
-                </span>
-              )}
-            </section>
+            </div>
 
-            {selectedLab &&
-              (isStaff ? (
-                <TaReviewQueuePanel
-                  lab={selectedLab}
-                  onLabPublished={() => void loadLabs(selectedLab.id)}
-                />
+            <div className="oj-panel overflow-hidden">
+              {filteredLabs.length === 0 ? (
+                <div className="px-6 py-14 text-center">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    {labs.length === 0
+                      ? isStaff
+                        ? "Chưa có bài lab nào trong lớp của bạn."
+                        : "Chưa có bài lab nào được mở trong lớp của bạn."
+                      : "Không tìm thấy bài lab khớp từ khóa."}
+                  </p>
+                  {isStaff && labs.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveView("create")}
+                      className="oj-btn-primary mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Tạo bài lab đầu tiên</span>
+                    </button>
+                  )}
+                </div>
               ) : (
-                <StudentLabWorkspace lab={selectedLab} />
-              ))}
-          </>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)]">
+                        <th className="w-12 px-4 py-3 font-medium">#</th>
+                        <th className="px-4 py-3 font-medium">Bài tập</th>
+                        <th className="px-4 py-3 font-medium">Ràng buộc</th>
+                        <th className="px-4 py-3 font-medium">Giới hạn</th>
+                        <th className="px-4 py-3 font-medium">Hạn nộp</th>
+                        <th className="px-4 py-3 font-medium">Trạng thái</th>
+                        <th className="px-4 py-3 text-right font-medium">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                      {filteredLabs.map((lab, idx) => {
+                        const isPastDue = Date.now() > new Date(lab.dueAt).getTime();
+                        return (
+                          <tr key={lab.id} className="oj-interactive hover:bg-[var(--bg-hover)]">
+                            <td className="font-mono-code px-4 py-3.5 text-[var(--text-muted)] tabular-nums">
+                              {String(idx + 1).padStart(2, "0")}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <button
+                                type="button"
+                                onClick={() => openLab(lab.id)}
+                                className="text-left text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent)]"
+                              >
+                                {lab.title}
+                              </button>
+                              <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                {lab.totalTestCases} test cases
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex flex-wrap gap-1">
+                                {lab.constraints.map((c) => (
+                                  <span
+                                    key={c.code}
+                                    className="font-mono-code rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                                    title={c.description}
+                                  >
+                                    {c.code} (-{c.deduction}đ)
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="font-mono-code px-4 py-3.5 text-[var(--text-secondary)] tabular-nums">
+                              {lab.cpuTimeLimitSeconds}s / {lab.memoryLimitMb} MB
+                            </td>
+                            <td className="font-mono-code px-4 py-3.5 text-[var(--text-secondary)] tabular-nums">
+                              {new Date(lab.dueAt).toLocaleString("vi-VN")}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              {lab.publishedAt ? (
+                                <span className="rounded bg-[var(--verdict-ac-bg)] px-2 py-0.5 font-medium text-[var(--verdict-ac)]">
+                                  Đã công bố
+                                </span>
+                              ) : isPastDue ? (
+                                <span className="rounded bg-[var(--verdict-tle-bg)] px-2 py-0.5 font-medium text-[var(--verdict-tle)]">
+                                  Hết hạn nộp
+                                </span>
+                              ) : (
+                                <span className="rounded bg-[var(--verdict-info-bg)] px-2 py-0.5 font-medium text-[var(--verdict-info)]">
+                                  Đang mở
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => openLab(lab.id)}
+                                className="oj-btn-secondary px-3 py-1.5 text-xs"
+                              >
+                                {isStaff ? "Mở hàng duyệt" : "Làm bài"}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </main>
     </div>

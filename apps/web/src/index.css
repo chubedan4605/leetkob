@@ -1,1 +1,184 @@
+/* hallmark: v2.0.0; theme: custom-oj-workbench; genre: modern-minimal; scope: app; signature: split-pane-cpp-judge-and-diff-review */
+/* critique: matte 1px-hairline programming workbench; zero nested cards, zero purple-blue glow, dual dark/light WCAG AA tokens */
+
 @import "tailwindcss";
+
+:root {
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Dark Workbench (Default for C++ coding & code review — antislop-ui R-21) */
+  --bg-canvas: #0d1117;
+  --bg-surface: #161b22;
+  --bg-inset: #0a0d12;
+  --bg-hover: #21262d;
+  --bg-active: #282f3a;
+
+  --border-subtle: #262d36;
+  --border-strong: #3b4452;
+
+  --text-primary: #eef2f6;
+  --text-secondary: #9aa5b4;
+  --text-muted: #6e7a8a;
+
+  /* One deliberate Judge brand accent (warm OJ amber) */
+  --accent: #e89b1c;
+  --accent-hover: #f5ae36;
+  --accent-soft: rgba(232, 155, 28, 0.14);
+  --accent-ink: #111318;
+
+  /* Semantic OJ Verdict Colors (strictly functional, never decorative) */
+  --verdict-ac: #3fb950;
+  --verdict-ac-bg: rgba(63, 185, 80, 0.13);
+  --verdict-wa: #f85149;
+  --verdict-wa-bg: rgba(248, 81, 73, 0.13);
+  --verdict-tle: #d29922;
+  --verdict-tle-bg: rgba(210, 153, 34, 0.15);
+  --verdict-info: #58a6ff;
+  --verdict-info-bg: rgba(88, 166, 255, 0.13);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+}
+
+[data-theme="light"] {
+  --bg-canvas: #f5f6f8;
+  --bg-surface: #fcfcfa;
+  --bg-inset: #eef1f4;
+  --bg-hover: #e7ebf0;
+  --bg-active: #dce2ea;
+
+  --border-subtle: #d6dce3;
+  --border-strong: #adb7c2;
+
+  --text-primary: #1b1f24;
+  --text-secondary: #535d68;
+  --text-muted: #67727d;
+
+  /* WCAG AA >= 6.1:1 contrast against warm paper ink */
+  --accent: #9a5204;
+  --accent-hover: #7d4103;
+  --accent-soft: rgba(154, 82, 4, 0.11);
+  --accent-ink: #faf8f5;
+
+  --verdict-ac: #1a7f37;
+  --verdict-ac-bg: rgba(26, 127, 55, 0.1);
+  --verdict-wa: #cf222e;
+  --verdict-wa-bg: rgba(207, 34, 46, 0.1);
+  --verdict-tle: #9a6700;
+  --verdict-tle-bg: rgba(154, 103, 0, 0.11);
+  --verdict-info: #0969da;
+  --verdict-info-bg: rgba(9, 105, 218, 0.1);
+}
+
+html,
+body {
+  overflow-x: clip;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre,
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hallmark Floor #6: Instant, unmistakable focus-visible outline */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Explicit motion rules — never transition: all (Hallmark Floor #2 & #7) */
+.oj-interactive {
+  transition-property: background-color, border-color, color, opacity, transform;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.oj-btn-primary {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  transition-property: background-color, transform, opacity;
+  transition-duration: 120ms;
+}
+
+.oj-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.oj-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.oj-btn-primary:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.oj-btn-secondary {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: 120ms;
+}
+
+.oj-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.oj-btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.oj-input {
+  background-color: var(--bg-inset);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  transition-property: border-color, background-color;
+  transition-duration: 120ms;
+}
+
+.oj-input:hover {
+  border-color: var(--border-strong);
+}
+
+.oj-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.oj-panel {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oj-interactive,
+  .oj-btn-primary,
+  .oj-btn-secondary,
+  .oj-input {
+    transition: none;
+  }
+}

@@ -1,4 +1,7 @@
 .agents/
+apps/checker/dev_set/
+eval/
+openspec/
 dist/
 coverage/
 pnpm-lock.yaml
