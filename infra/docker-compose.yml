@@ -5,56 +5,73 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: leetkob
-      POSTGRES_PASSWORD: leetkob_dev_pw
-      POSTGRES_DB: leetkob
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-leetkob}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leetkob_dev_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-leetkob}
     volumes:
       - pg_data:/var/lib/postgresql/data
     networks:
       - core_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U leetkob -d leetkob"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-leetkob} -d ${POSTGRES_DB:-leetkob}"]
       interval: 5s
       timeout: 5s
       retries: 5
 
+  # SECURITY HARDENING (PA#3 TV3 & PA#4 Red-Team Defense):
+  # - Password authentication required (`--requirepass`)
+  # - Port 6379 is NEVER published to the host/public Internet
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-leetkob_redis_change_me}
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--requirepass",
+        "${REDIS_PASSWORD:-leetkob_redis_change_me}",
+      ]
     volumes:
       - redis_data:/data
     networks:
       - core_net
       - judge_queue_net
+      - checker_net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
 
-  minio:
-    image: minio/minio:latest
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
-      MINIO_ROOT_USER: leetkob_minio
-      MINIO_ROOT_PASSWORD: leetkob_minio_dev_pw
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - minio_data:/data
+      NODE_ENV: production
+      PORT: "3001"
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-replace-with-32-char-random-prod-secret}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-leetkob}:${POSTGRES_PASSWORD:-leetkob_dev_pw}@postgres:5432/${POSTGRES_DB:-leetkob}?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-leetkob_redis_change_me}@redis:6379
+      CHECKER_MODE: ${CHECKER_MODE:-redis}
+      CHECKER_JOBS_QUEUE: ${CHECKER_JOBS_QUEUE:-checker:jobs}
+      CHECKER_RESULTS_QUEUE: ${CHECKER_RESULTS_QUEUE:-checker:results}
+      LAB_MAX_COST_USD: ${LAB_MAX_COST_USD:-1.00}
     networks:
       - core_net
-      - judge_queue_net
 
-  # TRUST BOUNDARY: Judge worker has NO access to `core_net` (Postgres) and NO GEMINI_API_KEY,
-  # NO host filesystem mounts, and NO /var/run/docker.sock!
+  # TRUST BOUNDARY: Judge worker has NO access to `core_net` (Postgres), NO internet egress
+  # (`judge_queue_net` is `internal: true`), NO GEMINI_API_KEY, NO host mounts, NO docker.sock!
   judge:
     build:
       context: ..
@@ -65,7 +82,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      JUDGE_REDIS_URL: redis://redis:6379
+      JUDGE_REDIS_URL: redis://:${REDIS_PASSWORD:-leetkob_redis_change_me}@redis:6379
       JUDGE_CONCURRENCY: "3"
       ISOLATE_BIN: /usr/local/bin/isolate
     cap_add:
@@ -75,14 +92,60 @@ services:
     networks:
       - judge_queue_net
 
+  # TRUST BOUNDARY: Checker worker runs on `checker_net` (HAS Internet for Gemini API)
+  # with NO access to Postgres (`core_net`) and enforces hard per-lab + worker cost caps.
+  checker:
+    build:
+      context: ..
+      dockerfile: apps/checker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    entrypoint: ["python", "-m", "leetkob_checker.worker"]
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:-leetkob_redis_change_me}@redis:6379
+      CHECKER_JOBS_QUEUE: ${CHECKER_JOBS_QUEUE:-checker:jobs}
+      CHECKER_RESULTS_QUEUE: ${CHECKER_RESULTS_QUEUE:-checker:results}
+      CHECKER_PROVIDER: ${CHECKER_PROVIDER:-gemini}
+      MODEL_OFF: ${MODEL_OFF:-0}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.1-flash-lite}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-15}
+      LAB_MAX_COST_USD: ${LAB_MAX_COST_USD:-1.00}
+      WORKER_HARD_COST_CAP_USD: ${WORKER_HARD_COST_CAP_USD:-5.00}
+    networks:
+      - checker_net
+
+  caddy:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      DOMAIN: ${DOMAIN:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - core_net
+
 networks:
   core_net:
     driver: bridge
   judge_queue_net:
     driver: bridge
     internal: true # Blocks external internet egress from the Judge queue network!
+  checker_net:
+    driver: bridge # Outbound Internet enabled strictly for Checker worker LLM API calls
 
 volumes:
   pg_data:
   redis_data:
-  minio_data:
+  caddy_data:
+  caddy_config:
