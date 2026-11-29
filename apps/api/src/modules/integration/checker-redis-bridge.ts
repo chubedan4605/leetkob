@@ -1,0 +1,252 @@
+import crypto from "node:crypto";
+import type { Redis } from "ioredis";
+import {
+  CheckerJobPayloadSchema,
+  CheckerResultPayloadSchema,
+  QUEUE_KEYS,
+  type CheckerJobPayload,
+  type CheckerProposalItem,
+  type CheckerResultPayload,
+  type JudgeResultPayload,
+} from "@leetkob/contracts";
+import type { JudgeQueueTransport } from "../queue/judge-queue.js";
+import type {
+  ReviewQueueFindingRecord,
+  SubmissionsRepository,
+} from "../submissions/submissions.repository.js";
+import { VerdictResultConsumer } from "../submissions/verdict-consumer.js";
+
+export interface CheckerQueueKeysConfig {
+  jobsKey: string;
+  resultsKey: string;
+}
+
+export function resolveCheckerQueueKeys(
+  env: NodeJS.ProcessEnv = process.env,
+): CheckerQueueKeysConfig {
+  return {
+    jobsKey: env.CHECKER_JOBS_QUEUE?.trim() || QUEUE_KEYS.CHECKER_JOBS,
+    resultsKey: env.CHECKER_RESULTS_QUEUE?.trim() || QUEUE_KEYS.CHECKER_RESULTS,
+  };
+}
+
+export interface CheckerQueueTransport {
+  enqueueCheckerJob(rawPayload: string): Promise<void>;
+  popCheckerResult(): Promise<string | null>;
+  pushCheckerResult(rawPayload: string): Promise<void>;
+}
+
+export class RedisCheckerQueueTransport implements CheckerQueueTransport {
+  private readonly keys: CheckerQueueKeysConfig;
+
+  constructor(
+    private readonly redis: Redis,
+    keys: CheckerQueueKeysConfig = resolveCheckerQueueKeys(),
+  ) {
+    this.keys = keys;
+  }
+
+  async enqueueCheckerJob(rawPayload: string): Promise<void> {
+    await this.redis.lpush(this.keys.jobsKey, rawPayload);
+  }
+
+  async popCheckerResult(): Promise<string | null> {
+    return this.redis.rpop(this.keys.resultsKey);
+  }
+
+  async pushCheckerResult(rawPayload: string): Promise<void> {
+    await this.redis.lpush(this.keys.resultsKey, rawPayload);
+  }
+}
+
+export class InMemoryCheckerQueueTransport implements CheckerQueueTransport {
+  public readonly jobs: string[] = [];
+  public readonly results: string[] = [];
+
+  async enqueueCheckerJob(rawPayload: string): Promise<void> {
+    this.jobs.unshift(rawPayload);
+  }
+
+  async popCheckerJob(): Promise<string | null> {
+    const next = this.jobs.pop();
+    return next ?? null;
+  }
+
+  async popCheckerResult(): Promise<string | null> {
+    const next = this.results.pop();
+    return next ?? null;
+  }
+
+  async pushCheckerResult(rawPayload: string): Promise<void> {
+    this.results.unshift(rawPayload);
+  }
+}
+
+/**
+ * Normalizes both camelCase (`@leetkob/contracts`) and Python snake_case (`apps/checker`)
+ * payloads read from Redis `checker:results` so API & TV3 worker interoperate seamlessly.
+ */
+export function parseCheckerResultMessage(raw: string): CheckerResultPayload {
+  const parsedRaw = JSON.parse(raw) as Record<string, unknown>;
+  const rawItems = Array.isArray(parsedRaw.results) ? parsedRaw.results : [];
+
+  const normalizedItems = rawItems.map((entry) => {
+    const obj = (entry ?? {}) as Record<string, unknown>;
+    return {
+      constraintId: obj.constraintId ?? obj.constraint,
+      source: obj.source ?? "LLM",
+      verdict: obj.verdict,
+      evidence: Array.isArray(obj.evidence) ? obj.evidence : [],
+      reason: typeof obj.reason === "string" ? obj.reason : "",
+      ...(obj.unsureReason || obj.unsure_reason
+        ? { unsureReason: obj.unsureReason ?? obj.unsure_reason }
+        : {}),
+    };
+  });
+
+  const normalized = {
+    submissionId: parsedRaw.submissionId ?? parsedRaw.submission_id,
+    labId: parsedRaw.labId ?? parsedRaw.lab_id,
+    model: parsedRaw.model ?? "unknown",
+    promptVersion: parsedRaw.promptVersion ?? parsedRaw.prompt_version ?? "v1",
+    results: normalizedItems,
+    checkedAt: parsedRaw.checkedAt ?? parsedRaw.checked_at ?? new Date().toISOString(),
+    costUsd: parsedRaw.costUsd ?? parsedRaw.cost_usd ?? parsedRaw.estimatedCostUsd,
+    inputTokens: parsedRaw.inputTokens ?? parsedRaw.input_tokens,
+    outputTokens: parsedRaw.outputTokens ?? parsedRaw.output_tokens,
+    latencyMs: parsedRaw.latencyMs ?? parsedRaw.latency_ms,
+    sanitizedSource: parsedRaw.sanitizedSource ?? parsedRaw.sanitized_source,
+    rawResponseJson: parsedRaw.rawResponseJson ?? parsedRaw.raw_response_json ?? parsedRaw,
+  };
+
+  return CheckerResultPayloadSchema.parse(normalized);
+}
+
+/**
+ * PA#3 TV3 Bridge Part 1:
+ * Consumes `judge:results`. When a submission is judged `AC`, pushes a validated
+ * `CheckerJobPayload` (including lab spend & hard cost cap) onto Redis `checker:jobs`.
+ * Non-Accepted submissions (`WA`, `TLE`, `MLE`, `RE`, `CE`) NEVER invoke the checker (FAQ-04).
+ */
+export function createAcceptedToRedisCheckerConsumer(deps: {
+  judgeTransport: JudgeQueueTransport;
+  checkerTransport: CheckerQueueTransport;
+  repo: SubmissionsRepository;
+  clock?: () => Date;
+}): VerdictResultConsumer {
+  const clock = deps.clock ?? (() => new Date());
+
+  return new VerdictResultConsumer(
+    deps.judgeTransport,
+    deps.repo,
+    async (result: JudgeResultPayload) => {
+      if (result.overallVerdict !== "AC") {
+        return;
+      }
+
+      const submission = await deps.repo.findSubmissionById(result.submissionId);
+      if (!submission) return;
+
+      const lab = await deps.repo.findLabById(result.labId);
+      if (!lab || !lab.constraints || lab.constraints.length === 0) {
+        return;
+      }
+
+      const job: CheckerJobPayload = CheckerJobPayloadSchema.parse({
+        jobId: crypto.randomUUID(),
+        submissionId: submission.id,
+        labId: lab.id,
+        statementMd: lab.statementMd ?? lab.title,
+        sourceCode: submission.sourceCode,
+        constraints: lab.constraints.map((c) => ({
+          id: c.code ?? c.id,
+          description: c.description,
+          deduction: c.deduction,
+        })),
+        labSpentCostUsd: lab.spentCostUsd ?? 0,
+        labMaxCostUsd: lab.maxCostUsd ?? Number(process.env.LAB_MAX_COST_USD ?? 1.0),
+        enqueuedAt: clock().toISOString(),
+      });
+
+      await deps.checkerTransport.enqueueCheckerJob(JSON.stringify(job));
+    },
+  );
+}
+
+export interface ConsumedCheckerEvent {
+  payload: CheckerResultPayload;
+  savedFindings: ReviewQueueFindingRecord[];
+}
+
+/**
+ * PA#3 TV3 Bridge Part 2:
+ * Consumes `checker:results` from Redis, persists `CheckRun` + lab cost spend, and writes
+ * every constraint verdict into `Finding` for the TA Review Queue (including A5).
+ *
+ * SYLLABUS RULE GUARD:
+ * - Findings NEVER mutate student marks and NEVER reach students before TA reviews & publishes.
+ * - Every `violation` and `unsure` enters as `PENDING`; `pass` verdicts are stored with
+ *   deterministic 10% audit sampling (`isSampledPass`, FAQ-10) so TAs can see all verdicts.
+ */
+export class CheckerResultConsumer {
+  constructor(
+    private readonly checkerTransport: CheckerQueueTransport,
+    private readonly repo: SubmissionsRepository,
+    private readonly randomFn: () => number = Math.random,
+  ) {}
+
+  async consumeOne(): Promise<ConsumedCheckerEvent | null> {
+    const raw = await this.checkerTransport.popCheckerResult();
+    if (!raw) return null;
+
+    const payload = parseCheckerResultMessage(raw);
+    const submission = await this.repo.findSubmissionById(payload.submissionId);
+    if (!submission) {
+      return null;
+    }
+
+    await this.repo.recordCheckRunAndSpend({
+      submissionId: payload.submissionId,
+      labId: payload.labId,
+      model: payload.model,
+      promptVersion: payload.promptVersion,
+      sanitizedSource: payload.sanitizedSource ?? "",
+      rawResponseJson: payload.rawResponseJson ?? payload,
+      inputTokens: payload.inputTokens ?? 0,
+      outputTokens: payload.outputTokens ?? 0,
+      costUsd: payload.costUsd ?? 0,
+      latencyMs: payload.latencyMs ?? 0,
+    });
+
+    const findingsToStore: Array<Omit<ReviewQueueFindingRecord, "id" | "createdAt">> =
+      payload.results.map((item: CheckerProposalItem) => {
+        const isSampledPass = item.verdict === "pass" && this.randomFn() < 0.1;
+        return {
+          ...item,
+          labId: payload.labId,
+          submissionId: payload.submissionId,
+          studentId: submission.studentId,
+          model: payload.model,
+          promptVersion: payload.promptVersion,
+          isSampledPass,
+          taDecision:
+            item.verdict === "violation" || item.verdict === "unsure" || isSampledPass
+              ? "PENDING"
+              : "APPROVED_PASS",
+        };
+      });
+
+    const savedFindings = await this.repo.saveReviewQueueFindings(findingsToStore);
+    return { payload, savedFindings };
+  }
+
+  async drainAll(): Promise<ConsumedCheckerEvent[]> {
+    const events: ConsumedCheckerEvent[] = [];
+    while (true) {
+      const ev = await this.consumeOne();
+      if (!ev) break;
+      events.push(ev);
+    }
+    return events;
+  }
+}

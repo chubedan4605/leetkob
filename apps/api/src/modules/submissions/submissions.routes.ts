@@ -180,6 +180,131 @@ export function registerSubmissionRoutes(
   });
 
   /**
+   * GET /api/v1/labs/:labId/submissions
+   * Theo FAQ-01, FAQ-02, FAQ-09, FAQ-12 & PA#3 Syllabus Rule:
+   * - Student sees ONLY their own judge status (`PENDING -> RUNNING -> AC/WA/TLE/MLE/RE/CE`) and
+   *   test pass counts; NEVER receives constraint verdicts, evidence, or deductions before Publish.
+   * - Class TA sees submissions for their class lab; TA of another class gets 403 Forbidden.
+   */
+  app.get("/api/v1/labs/:labId/submissions", async (request, reply) => {
+    const principal = authenticateRequest(request.headers.authorization, authOpts());
+    const { labId } = LabIdParamsSchema.parse(request.params);
+
+    const lab = await deps.repo.findLabById(labId);
+    if (!lab) {
+      throw new ProblemError({
+        status: 404,
+        typeSlug: "lab-not-found",
+        title: "Lab not found",
+        detail: `No lab exists with id ${labId}.`,
+        code: "LAB_NOT_FOUND",
+      });
+    }
+
+    let filterStudentId: string | undefined;
+    if (principal.role === "STUDENT") {
+      const isEnrolled = await deps.repo.isClassMember(lab.classId, principal.userId, "STUDENT");
+      if (!isEnrolled) {
+        throw new ProblemError({
+          status: 403,
+          typeSlug: "forbidden-class-access",
+          title: "Student is not enrolled in this lab's class",
+          detail: `User ${principal.userId} does not belong to class ${lab.classId} (FAQ-01).`,
+          code: "NOT_CLASS_MEMBER",
+        });
+      }
+      filterStudentId = principal.userId;
+    } else if (principal.role === "TA") {
+      const isClassTa = await deps.repo.isClassMember(lab.classId, principal.userId, "TA");
+      if (!isClassTa) {
+        throw new ProblemError({
+          status: 403,
+          typeSlug: "forbidden-class-access",
+          title: "TA is not assigned to this lab's class",
+          detail: `TA ${principal.userId} cannot view submissions of class ${lab.classId} (FAQ-01).`,
+          code: "NOT_CLASS_TA",
+        });
+      }
+    }
+
+    const submissions = await deps.repo.listSubmissionsByLab(labId, filterStudentId);
+    return reply.status(200).send({
+      labId,
+      published: lab.publishedAt !== null,
+      submissions: submissions.map((s) => ({
+        submissionId: s.id,
+        labId: s.labId,
+        studentId: s.studentId,
+        status: s.verdict,
+        compileMessage: s.compileMessage ?? null,
+        isCounted: s.isCounted,
+        codeByteLength: s.codeByteLength,
+        receivedAt: s.receivedAt.toISOString(),
+        judgedAt: s.judgedAt ? s.judgedAt.toISOString() : null,
+        passedTests: s.passedTests ?? 0,
+        totalTests: s.totalTests ?? 0,
+      })),
+    });
+  });
+
+  /**
+   * GET /api/v1/submissions/:submissionId
+   * Theo FAQ-01 & FAQ-12: Student sees only own submission judge status; no constraint findings leaked.
+   */
+  app.get("/api/v1/submissions/:submissionId", async (request, reply) => {
+    const principal = authenticateRequest(request.headers.authorization, authOpts());
+    const { submissionId } = SubmissionIdParamsSchema.parse(request.params);
+
+    const sub = await deps.repo.findSubmissionById(submissionId);
+    if (!sub) {
+      throw new ProblemError({
+        status: 404,
+        typeSlug: "submission-not-found",
+        title: "Submission not found",
+        detail: `No submission found with id ${submissionId}.`,
+        code: "SUBMISSION_NOT_FOUND",
+      });
+    }
+
+    if (principal.role === "STUDENT" && sub.studentId !== principal.userId) {
+      throw new ProblemError({
+        status: 403,
+        typeSlug: "forbidden-submission-access",
+        title: "Students can only view their own submissions",
+        detail: "Access to another student's submission is prohibited (FAQ-01).",
+        code: "NOT_SUBMISSION_OWNER",
+      });
+    }
+
+    if (principal.role === "TA") {
+      const lab = await deps.repo.findLabById(sub.labId);
+      if (lab && !(await deps.repo.isClassMember(lab.classId, principal.userId, "TA"))) {
+        throw new ProblemError({
+          status: 403,
+          typeSlug: "forbidden-class-access",
+          title: "TA is not assigned to this lab's class",
+          detail: "TA cannot view submissions from another class (FAQ-01).",
+          code: "NOT_CLASS_TA",
+        });
+      }
+    }
+
+    return reply.status(200).send({
+      submissionId: sub.id,
+      labId: sub.labId,
+      studentId: sub.studentId,
+      status: sub.verdict,
+      compileMessage: sub.compileMessage ?? null,
+      isCounted: sub.isCounted,
+      codeByteLength: sub.codeByteLength,
+      receivedAt: sub.receivedAt.toISOString(),
+      judgedAt: sub.judgedAt ? sub.judgedAt.toISOString() : null,
+      passedTests: sub.passedTests ?? 0,
+      totalTests: sub.totalTests ?? 0,
+    });
+  });
+
+  /**
    * POST /api/v1/labs/:labId/publish
    * Theo FAQ-12: Chỉ Publish được khi đã hết hạn VÀ hàng chờ không còn mục chưa quyết; idempotent.
    */

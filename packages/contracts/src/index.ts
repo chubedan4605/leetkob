@@ -96,6 +96,8 @@ export const QUEUE_KEYS = {
   JUDGE_PROCESSING: "leetkob:queue:judge:processing",
   JUDGE_RESULTS: "leetkob:queue:judge:results",
   JUDGE_DLQ: "leetkob:queue:judge:dlq",
+  CHECKER_JOBS: "checker:jobs",
+  CHECKER_RESULTS: "checker:results",
 } as const;
 
 export const JudgeJobPayloadSchema = z.object({
@@ -145,6 +147,25 @@ export const JudgeResultPayloadSchema = z.object({
 });
 export type JudgeResultPayload = z.infer<typeof JudgeResultPayloadSchema>;
 
+export const CheckerJobPayloadSchema = z.object({
+  jobId: z.string().uuid(),
+  submissionId: z.string().uuid(),
+  labId: z.string().uuid(),
+  statementMd: z.string(),
+  sourceCode: z.string(),
+  constraints: z.array(
+    z.object({
+      id: z.string(),
+      description: z.string(),
+      deduction: z.number().min(0).max(10),
+    }),
+  ),
+  labSpentCostUsd: z.number().nonnegative().default(0),
+  labMaxCostUsd: z.number().positive().default(1.0),
+  enqueuedAt: z.string().datetime(),
+});
+export type CheckerJobPayload = z.infer<typeof CheckerJobPayloadSchema>;
+
 export const CheckerProposalItemSchema = z.object({
   constraintId: z.string(),
   source: FindingSourceSchema,
@@ -159,9 +180,15 @@ export const CheckerResultPayloadSchema = z.object({
   submissionId: z.string().uuid(),
   labId: z.string().uuid(),
   model: z.string(),
-  promptVersion: z.string(),
+  promptVersion: z.string().default("v1"),
   results: z.array(CheckerProposalItemSchema),
   checkedAt: z.string().datetime(),
+  costUsd: z.number().nonnegative().optional(),
+  inputTokens: z.number().int().nonnegative().optional(),
+  outputTokens: z.number().int().nonnegative().optional(),
+  latencyMs: z.number().int().nonnegative().optional(),
+  sanitizedSource: z.string().optional(),
+  rawResponseJson: z.unknown().optional(),
 });
 export type CheckerResultPayload = z.infer<typeof CheckerResultPayloadSchema>;
 

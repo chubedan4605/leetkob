@@ -167,3 +167,40 @@ export async function listLabsApi(): Promise<{ labs: LabDto[] }> {
 export async function createLabApi(payload: CreateLabRequest): Promise<{ lab: LabDto }> {
   return apiRequest<{ lab: LabDto }>("/labs", { method: "POST", body: payload });
 }
+
+export interface StudentSubmissionDto {
+  submissionId: string;
+  labId: string;
+  studentId: string;
+  status: "PENDING" | "RUNNING" | "AC" | "WA" | "TLE" | "MLE" | "RE" | "CE";
+  compileMessage: string | null;
+  isCounted: boolean;
+  codeByteLength: number;
+  receivedAt: string;
+  judgedAt: string | null;
+  passedTests: number;
+  totalTests: number;
+}
+
+export async function listLabSubmissionsApi(
+  labId: string,
+): Promise<{ labId: string; published: boolean; submissions: StudentSubmissionDto[] }> {
+  return apiRequest<{ labId: string; published: boolean; submissions: StudentSubmissionDto[] }>(
+    `/labs/${labId}/submissions`,
+  );
+}
+
+export async function submitSolutionApi(
+  labId: string,
+  sourceCode: string,
+  idempotencyKey: string,
+): Promise<{ submissionId: string; status: string; idempotentReplay: boolean }> {
+  return apiRequest<{ submissionId: string; status: string; idempotentReplay: boolean }>(
+    `/labs/${labId}/submissions`,
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: { sourceCode, language: "cpp17" },
+    },
+  );
+}
