@@ -130,37 +130,37 @@ export function App() {
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Slim sticky OJ Forum Header (52px) */}
       <header className="sticky top-0 z-20 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex h-full items-center gap-6">
+        <div className="flex h-14 w-full items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
+          <div className="flex h-full min-w-0 flex-1 items-center gap-3 sm:gap-6">
             <button
               type="button"
               onClick={() => setActiveView("problems")}
-              className="flex items-center gap-2.5 text-left"
+              className="flex shrink-0 items-center text-left"
             >
-              <span className="font-mono-code inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--accent)] text-xs font-bold text-[var(--accent-ink)]">
-                LK
+              <span className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+                LeeTKOB
               </span>
-              <span className="text-sm font-bold tracking-tight">LeeTKOB</span>
             </button>
 
             {/* Forum-style horizontal nav tabs with bottom indicator */}
-            <nav aria-label="Điều hướng chính" className="flex h-full items-center gap-1">
+            <nav aria-label="Điều hướng chính" className="flex h-full min-w-0 items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
                 onClick={() => setActiveView("problems")}
-                className={`oj-interactive relative flex h-full items-center gap-1.5 px-3 text-xs font-medium ${
+                className={`oj-interactive relative flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-xs font-medium sm:px-3 ${
                   activeView === "problems"
                     ? "text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                <ListChecks className="h-3.5 w-3.5" />
-                <span>Danh sách bài tập</span>
+                <ListChecks className="h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">Bài tập</span>
+                <span className="hidden sm:inline">Danh sách bài tập</span>
                 <span className="font-mono-code rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] tabular-nums">
                   {labs.length}
                 </span>
                 {activeView === "problems" && (
-                  <span className="absolute inset-x-2 bottom-0 h-0.5 bg-[var(--accent)]" />
+                  <span className="absolute inset-x-1.5 bottom-0 h-0.5 bg-[var(--accent)] sm:inset-x-2" />
                 )}
               </button>
 
@@ -168,16 +168,16 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setActiveView("workspace")}
-                  className={`oj-interactive relative flex h-full items-center gap-1.5 px-3 text-xs font-medium ${
+                  className={`oj-interactive relative hidden h-full min-w-0 items-center gap-1.5 whitespace-nowrap px-2 text-xs font-medium sm:flex sm:px-3 ${
                     activeView === "workspace"
                       ? "text-[var(--text-primary)]"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {isStaff ? (
-                    <ClipboardCheck className="h-3.5 w-3.5" />
+                    <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
                   ) : (
-                    <Code2 className="h-3.5 w-3.5" />
+                    <Code2 className="h-3.5 w-3.5 shrink-0" />
                   )}
                   <span className="max-w-44 truncate">{selectedLab.title}</span>
                   {activeView === "workspace" && (
@@ -190,23 +190,23 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setActiveView("create")}
-                  className={`oj-interactive relative flex h-full items-center gap-1.5 px-3 text-xs font-medium ${
+                  className={`oj-interactive relative flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-xs font-medium sm:px-3 ${
                     activeView === "create"
                       ? "text-[var(--text-primary)]"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
                   <span>Tạo Lab</span>
                   {activeView === "create" && (
-                    <span className="absolute inset-x-2 bottom-0 h-0.5 bg-[var(--accent)]" />
+                    <span className="absolute inset-x-1.5 bottom-0 h-0.5 bg-[var(--accent)] sm:inset-x-2" />
                   )}
                 </button>
               )}
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {user.classes.length > 0 && (
               <span className="font-mono-code hidden rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 text-[11px] text-[var(--text-secondary)] md:inline-block">
                 {user.classes.map((c) => c.code).join(", ")}
@@ -248,7 +248,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+      <main className="w-full px-4 py-5 sm:px-6">
         {activeView === "create" && isStaff ? (
           <CreateLabForm
             classes={user.classes}

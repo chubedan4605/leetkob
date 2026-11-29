@@ -71,6 +71,10 @@
   --verdict-info-bg: rgba(9, 105, 218, 0.1);
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 html,
 body {
   overflow-x: clip;

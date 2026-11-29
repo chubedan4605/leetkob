@@ -44,12 +44,9 @@ export function LoginView({ onSuccess, theme, onToggleTheme }: LoginViewProps) {
     <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
-          <div className="flex items-center gap-2.5">
-            <span className="font-mono-code inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--accent)] text-xs font-bold text-[var(--accent-ink)]">
-              LK
-            </span>
-            <span className="text-base font-bold tracking-tight">LeeTKOB</span>
-          </div>
+          <span className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+            LeeTKOB
+          </span>
           <button
             type="button"
             onClick={onToggleTheme}
