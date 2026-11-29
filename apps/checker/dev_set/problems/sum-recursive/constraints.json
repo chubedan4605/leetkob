@@ -1,0 +1,7 @@
+[
+  {
+    "id": "C1",
+    "description": "Compute the sum with a recursive function; do not use any loop (`for`, `while`, `do`).",
+    "deduction": 5.0
+  }
+]

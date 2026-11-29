@@ -12,7 +12,11 @@ dependencies = [
   "tree-sitter>=0.23.0",
   "tree-sitter-cpp>=0.23.0",
   "google-genai>=1.0.0",
+  "redis>=5",
 ]
+
+[project.scripts]
+leetkob-check = "leetkob_checker.cli:main"
 
 [project.optional-dependencies]
 dev = [

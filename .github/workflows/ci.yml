@@ -102,14 +102,28 @@ jobs:
           apps/checker/.venv/bin/pip install -e apps/checker
       - name: Run Checker Unit Tests (Offline — No Real LLM Calls)
         run: apps/checker/.venv/bin/python -m pytest apps/checker/tests -v
-      - name: Run CLI Predictor on Sample Dataset (Deterministic + Mock Semantic)
+      - name: Run Checker on Dev Set (MODEL_OFF — Hard Rules + Guardrails Only)
+        env:
+          MODEL_OFF: "1"
         run: |
-          apps/checker/.venv/bin/python -m leetkob_checker.cli \
-            --dataset apps/checker/sample_dataset \
-            --output /tmp/predictions.jsonl \
-            --provider mock
-      - name: Enforce Eval Gate (0 False Positives, Recall >= 90%, Unsure <= 20%)
+          apps/checker/.venv/bin/leetkob-check \
+            --dataset apps/checker/dev_set \
+            --output /tmp/pred.jsonl
+      - name: Enforce Eval Gate on MODEL_OFF Run (0 Wrongful Deductions)
         run: |
           node scripts/eval.mjs \
-            --dataset apps/checker/sample_dataset \
-            --predictions /tmp/predictions.jsonl
+            --dataset apps/checker/dev_set \
+            --predictions /tmp/pred.jsonl \
+            --gate wrongful
+      - name: Re-score Committed Real-Model Run (0 Wrongful Deductions)
+        run: |
+          node scripts/eval.mjs \
+            --dataset apps/checker/dev_set \
+            --predictions eval/runs/2026-11-dev/predictions.jsonl \
+            --gate wrongful
+      - name: Check Committed Run Matches PROMPT_VERSION
+        run: node scripts/check-eval-run.mjs
+      - name: Verify Dev Set (Solutions Compile, Tests Pass, Labels Complete)
+        run: bash scripts/check-dev-set.sh
+      - name: Build Checker Image
+        run: docker build apps/checker

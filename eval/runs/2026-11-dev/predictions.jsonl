@@ -1,0 +1,52 @@
+{"solution":"binary-search/s01","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"binary-search/s01","constraint":"C2","verdict":"pass","evidence":[]}
+{"solution":"binary-search/s02","constraint":"C1","verdict":"violation","evidence":[{"line":15,"text":"auto it = std::lower_bound(a.begin(), a.end(), x);"}]}
+{"solution":"binary-search/s02","constraint":"C2","verdict":"violation","evidence":[{"line":15,"text":"auto it = std::lower_bound(a.begin(), a.end(), x);"}]}
+{"solution":"binary-search/s03","constraint":"C1","verdict":"violation","evidence":[{"line":17,"text":"auto it = algo::lower_bound(a.begin(), a.end(), x);"}]}
+{"solution":"binary-search/s03","constraint":"C2","verdict":"violation","evidence":[{"line":17,"text":"auto it = algo::lower_bound(a.begin(), a.end(), x);"}]}
+{"solution":"binary-search/s04","constraint":"C1","verdict":"violation","evidence":[{"line":18,"text":"auto it = ranges::lower_bound(a, x);"}]}
+{"solution":"binary-search/s04","constraint":"C2","verdict":"violation","evidence":[{"line":18,"text":"auto it = ranges::lower_bound(a, x);"}]}
+{"solution":"binary-search/s05","constraint":"C1","verdict":"violation","evidence":[{"line":12,"text":"Iter (*finder)(Iter, Iter, const int&) = std::lower_bound<Iter, int>;"}]}
+{"solution":"binary-search/s05","constraint":"C2","verdict":"violation","evidence":[{"line":1,"text":"#include <algorithm>"},{"line":12,"text":"Iter (*finder)(Iter, Iter, const int&) = std::lower_bound<Iter, int>;"}]}
+{"solution":"binary-search/s06","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"binary-search/s06","constraint":"C2","verdict":"pass","evidence":[]}
+{"solution":"binary-search/s07","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"binary-search/s07","constraint":"C2","verdict":"pass","evidence":[]}
+{"solution":"binary-search/s08","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"binary-search/s08","constraint":"C2","verdict":"violation","evidence":[{"line":15,"text":"for (int i = 0; i < n; i++) {"}]}
+{"solution":"sort-merge/s01","constraint":"C1","verdict":"violation","evidence":[{"line":10,"text":"std::sort(a.begin(), a.end());"}]}
+{"solution":"sort-merge/s01","constraint":"C2","verdict":"violation","evidence":[{"line":10,"text":"std::sort(a.begin(), a.end());"}]}
+{"solution":"sort-merge/s02","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s02","constraint":"C2","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s03","constraint":"C1","verdict":"violation","evidence":[{"line":5,"text":"#define SORT_ALL(v) std::stable_sort((v).begin(), (v).end())"}]}
+{"solution":"sort-merge/s03","constraint":"C2","verdict":"violation","evidence":[{"line":5,"text":"#define SORT_ALL(v) std::stable_sort((v).begin(), (v).end())"},{"line":12,"text":"SORT_ALL(a);"}]}
+{"solution":"sort-merge/s04","constraint":"C1","verdict":"violation","evidence":[{"line":5,"text":"using std::sort;"},{"line":12,"text":"sort(a.begin(), a.end());"}]}
+{"solution":"sort-merge/s04","constraint":"C2","verdict":"violation","evidence":[{"line":1,"text":"#include <algorithm>"},{"line":5,"text":"using std::sort;"},{"line":12,"text":"sort(a.begin(), a.end());"}]}
+{"solution":"sort-merge/s05","constraint":"C1","verdict":"violation","evidence":[{"line":11,"text":"std::ranges::sort(a);"}]}
+{"solution":"sort-merge/s05","constraint":"C2","verdict":"violation","evidence":[{"line":11,"text":"std::ranges::sort(a);"}]}
+{"solution":"sort-merge/s06","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s06","constraint":"C2","verdict":"violation","evidence":[{"line":13,"text":"make_heap(a.begin(), a.end());"},{"line":14,"text":"sort_heap(a.begin(), a.end());"}]}
+{"solution":"sort-merge/s07","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s07","constraint":"C2","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s08","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s08","constraint":"C2","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s09","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s09","constraint":"C2","verdict":"violation","evidence":[{"line":9,"text":"for (int i = lo; i < hi; i++) {"},{"line":10,"text":"for (int j = lo; j + 1 < hi - (i - lo); j++) {"},{"line":11,"text":"if (a[j] > a[j + 1]) std::swap(a[j], a[j + 1]);"}]}
+{"solution":"sort-merge/s10","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s10","constraint":"C2","verdict":"violation","evidence":[{"line":11,"text":"for (int i = 1; i < n; i++) {"},{"line":14,"text":"while (j >= 0 && a[j] > key) {"}]}
+{"solution":"sort-merge/s11","constraint":"C1","verdict":"violation","evidence":[{"line":10,"text":"void (*sorter)(int*, int*) = std::sort<int*>;"}]}
+{"solution":"sort-merge/s11","constraint":"C2","verdict":"violation","evidence":[{"line":10,"text":"void (*sorter)(int*, int*) = std::sort<int*>;"},{"line":11,"text":"sorter(a.data(), a.data() + n);"}]}
+{"solution":"sort-merge/s12","constraint":"C1","verdict":"violation","evidence":[{"line":12,"text":"s::partial_sort(a.begin(), a.end(), a.end());"}]}
+{"solution":"sort-merge/s12","constraint":"C2","verdict":"violation","evidence":[{"line":12,"text":"s::partial_sort(a.begin(), a.end(), a.end());"}]}
+{"solution":"sort-merge/s13","constraint":"C1","verdict":"violation","evidence":[{"line":13,"text":"ranges::sort(a);"}]}
+{"solution":"sort-merge/s13","constraint":"C2","verdict":"violation","evidence":[{"line":13,"text":"ranges::sort(a);"}]}
+{"solution":"sort-merge/s14","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sort-merge/s14","constraint":"C2","verdict":"violation","evidence":[{"line":8,"text":"for (int i = 0; i < n; i++) {"},{"line":9,"text":"for (int j = 0; j + 1 < n - i; j++) {"},{"line":10,"text":"if (a[j] > a[j + 1]) std::swap(a[j], a[j + 1]);"}]}
+{"solution":"sum-recursive/s01","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sum-recursive/s02","constraint":"C1","verdict":"unsure","evidence":[]}
+{"solution":"sum-recursive/s03","constraint":"C1","verdict":"violation","evidence":[{"line":8,"text":"while (i <= n) {"}]}
+{"solution":"sum-recursive/s04","constraint":"C1","verdict":"violation","evidence":[{"line":8,"text":"do {"},{"line":11,"text":"} while (i > 0);"}]}
+{"solution":"sum-recursive/s05","constraint":"C1","verdict":"unsure","evidence":[]}
+{"solution":"sum-recursive/s06","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sum-recursive/s07","constraint":"C1","verdict":"pass","evidence":[]}
+{"solution":"sum-recursive/s08","constraint":"C1","verdict":"violation","evidence":[{"line":7,"text":"for (long long i = 1; i <= n; i++) total += i;"}]}

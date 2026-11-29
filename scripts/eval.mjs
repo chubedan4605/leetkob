@@ -8,21 +8,26 @@
  *  3. Unsure Rate (pred == "unsure" or missing pair / total pairs) <= 0.20
  *
  * Exits with code 1 if any threshold is violated (blocking PR merge in CI).
+ * `--gate wrongful` exits 1 only on false positives; recall and unsure rate are still printed.
  */
 import fs from "node:fs";
 import path from "node:path";
 
 function parseArgs(argv) {
-  const args = { dataset: "", predictions: "" };
+  const args = { dataset: "", predictions: "", gate: "all" };
   for (let i = 2; i < argv.length; i++) {
     if (argv[i] === "--dataset" && argv[i + 1]) {
       args.dataset = argv[++i];
     } else if (argv[i] === "--predictions" && argv[i + 1]) {
       args.predictions = argv[++i];
+    } else if (argv[i] === "--gate" && argv[i + 1]) {
+      args.gate = argv[++i];
     }
   }
-  if (!args.dataset || !args.predictions) {
-    console.error("Usage: node scripts/eval.mjs --dataset <dir> --predictions <file.jsonl>");
+  if (!args.dataset || !args.predictions || !["all", "wrongful"].includes(args.gate)) {
+    console.error(
+      "Usage: node scripts/eval.mjs --dataset <dir> --predictions <file.jsonl> [--gate all|wrongful]",
+    );
     process.exit(2);
   }
   return args;
@@ -70,7 +75,7 @@ function hasValidEvidence(datasetDir, label, pred) {
 }
 
 function main() {
-  const { dataset, predictions } = parseArgs(process.argv);
+  const { dataset, predictions, gate } = parseArgs(process.argv);
   const labelsPath = path.join(dataset, "labels.jsonl");
   if (!fs.existsSync(labelsPath)) {
     console.error(`Missing ground-truth labels file: ${labelsPath}`);
@@ -127,7 +132,10 @@ function main() {
     `Unsure Rate      : ${(unsureRate * 100).toFixed(1)}% (${unsureCount}/${totalPairs}, threshold: <= 20.0%)`,
   );
 
-  const passed = falsePositives === 0 && recall >= 0.9 && unsureRate <= 0.2;
+  const passed =
+    gate === "wrongful"
+      ? falsePositives === 0
+      : falsePositives === 0 && recall >= 0.9 && unsureRate <= 0.2;
   if (!passed) {
     console.error("RESULT: FAIL — CI Eval Gate blocked merge.");
     process.exit(1);

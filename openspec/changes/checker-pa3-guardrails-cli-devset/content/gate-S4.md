@@ -1,0 +1,2 @@
+Gate S4: 5.1-5.5 ticked; pytest 27 passed; CLI MODEL_OFF dev set 52 rows, eval --gate wrongful PASS (FP 0, recall 34.4%, unsure 57.7%); docker image uid 10001, no GEMINI env, writes 52 rows; main-session: added [project.scripts], removed skipped sample CLI test.
+Integration: pnpm typecheck/test/lint/format:check exit 0; compose checker build context fixed to ../apps/checker; egress from checker container OK; redis healthy with authenticated healthcheck; judge image build fails pre-existing (isolate upstream compile error, TV2 area, unrelated).

@@ -53,6 +53,8 @@ enum UnsureReason {
   EVIDENCE_LINE_MISMATCH
   TIMEOUT
   COST_BUDGET_EXCEEDED
+  MODEL_OFF
+  PROVIDER_ERROR
 }
 
 enum TaDecision {

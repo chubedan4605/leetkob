@@ -10,6 +10,8 @@ UnsureReasonLiteral = Literal[
     "EVIDENCE_LINE_MISMATCH",
     "TIMEOUT",
     "COST_BUDGET_EXCEEDED",
+    "MODEL_OFF",
+    "PROVIDER_ERROR",
 ]
 SourceLiteral = Literal["HARD_RULE", "LLM"]
 

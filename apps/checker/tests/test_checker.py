@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from pathlib import Path
+import json
+import threading
+import time
 
-from leetkob_checker.cli import run_dataset_cli
+import pytest
+
 from leetkob_checker.hard_rules import check_forbidden_constraint
 from leetkob_checker.pipeline import check_submission_constraints
 from leetkob_checker.sanitizer import sanitize_cpp_preserving_lines
@@ -19,6 +22,54 @@ C2_MERGE = ConstraintSpec(
     description="Sort with a merge sort you wrote yourself.",
     deduction=4.0,
 )
+
+SORT_CALL_CODE = (
+    "#include <algorithm>\n"
+    "#include <vector>\n"
+    "int main() {\n"
+    "    std::vector<int> v{3, 1, 2};\n"
+    "    std::sort(v.begin(), v.end());\n"
+    "    return 0;\n"
+    "}\n"
+)
+
+VALID_PASS_C2 = (
+    '{"results":[{"constraint":"C2","verdict":"pass","evidence":[],"reason":"Merge sort."}]}'
+)
+
+
+@pytest.fixture(autouse=True)
+def _clear_model_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MODEL_OFF", raising=False)
+
+
+class ScriptedProvider:
+    """Returns the queued outputs in order and counts calls."""
+
+    model_name = "scripted"
+
+    def __init__(self, outputs: list[str]) -> None:
+        self._outputs = outputs
+        self.calls = 0
+
+    def evaluate_semantic_constraints(self, *_args, **_kwargs) -> tuple[str, float]:
+        raw = self._outputs[min(self.calls, len(self._outputs) - 1)]
+        self.calls += 1
+        return raw, 0.01
+
+
+def _factory_never_called() -> ScriptedProvider:
+    raise AssertionError("provider factory must not be called")
+
+
+def _check_mixed(provider_factory, **kwargs):
+    return check_submission_constraints(
+        statement_md="Sort array",
+        constraints=[C1_SORT, C2_MERGE],
+        source_code=SORT_CALL_CODE,
+        provider_factory=provider_factory,
+        **kwargs,
+    )
 
 
 def test_sanitizer_strips_comments_and_student_id_without_shifting_lines() -> None:
@@ -84,7 +135,7 @@ def test_guardrail_downgrades_hallucinated_evidence_schema_error_and_budget_cap(
         statement_md="Sort array",
         constraints=[C2_MERGE],
         source_code=code,
-        provider=HallucinatingProvider(),
+        provider_factory=HallucinatingProvider,
     )
     assert findings[0].verdict == "unsure"
     assert findings[0].unsure_reason == "EVIDENCE_LINE_MISMATCH"
@@ -94,7 +145,7 @@ def test_guardrail_downgrades_hallucinated_evidence_schema_error_and_budget_cap(
         statement_md="Sort array",
         constraints=[C2_MERGE],
         source_code=code,
-        provider=HallucinatingProvider(),
+        provider_factory=HallucinatingProvider,
         lab_spent_usd=1.05,
         lab_max_cost_usd=1.00,
     )
@@ -103,10 +154,240 @@ def test_guardrail_downgrades_hallucinated_evidence_schema_error_and_budget_cap(
     assert budget_findings[0].unsure_reason == "COST_BUDGET_EXCEEDED"
 
 
-def test_cli_generates_valid_jsonl_on_sample_dataset(tmp_path: Path) -> None:
-    dataset_dir = Path(__file__).resolve().parent.parent / "sample_dataset"
-    out_file = tmp_path / "preds.jsonl"
-    written = run_dataset_cli(dataset_dir, out_file, "mock")
-    assert written == 8
-    lines = out_file.read_text(encoding="utf-8").strip().splitlines()
-    assert len(lines) == 8
+def test_model_off_decides_hard_rules_and_never_builds_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MODEL_OFF", "1")
+    findings, cost = _check_mixed(_factory_never_called)
+
+    assert findings[0].constraint == "C1"
+    assert findings[0].verdict == "violation"
+    assert findings[0].source == "HARD_RULE"
+    assert findings[0].evidence[0].line == 5
+    assert findings[1].constraint == "C2"
+    assert findings[1].verdict == "unsure"
+    assert findings[1].unsure_reason == "MODEL_OFF"
+    assert cost == 0.0
+
+
+def test_model_off_zero_calls_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MODEL_OFF", "0")
+    provider = ScriptedProvider([VALID_PASS_C2])
+    findings, _ = _check_mixed(lambda: provider)
+
+    assert provider.calls == 1
+    assert findings[1].verdict == "pass"
+    assert findings[1].source == "LLM"
+
+
+def test_provider_timeout_returns_unsure_without_waiting_for_the_call() -> None:
+    release = threading.Event()
+
+    class HangingProvider:
+        model_name = "hang"
+
+        def evaluate_semantic_constraints(self, *_args, **_kwargs) -> tuple[str, float]:
+            release.wait(5)
+            return VALID_PASS_C2, 0.0
+
+    started = time.monotonic()
+    try:
+        findings, _ = _check_mixed(HangingProvider, timeout_seconds=0.2)
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+
+    assert elapsed < 1.0
+    assert findings[0].verdict == "violation"
+    assert findings[1].verdict == "unsure"
+    assert findings[1].unsure_reason == "TIMEOUT"
+
+
+def test_provider_exception_becomes_provider_error_and_keeps_hard_rules() -> None:
+    class RateLimitedProvider:
+        model_name = "limited"
+
+        def evaluate_semantic_constraints(self, *_args, **_kwargs) -> tuple[str, float]:
+            raise RuntimeError("429")
+
+    findings, cost = _check_mixed(RateLimitedProvider)
+
+    assert findings[0].verdict == "violation"
+    assert findings[0].source == "HARD_RULE"
+    assert findings[1].verdict == "unsure"
+    assert findings[1].unsure_reason == "PROVIDER_ERROR"
+    assert "RuntimeError" in findings[1].reason
+    assert cost == 0.0
+
+
+def test_provider_factory_failure_becomes_provider_error() -> None:
+    def missing_key() -> ScriptedProvider:
+        raise RuntimeError("GEMINI_API_KEY is required")
+
+    findings, _ = _check_mixed(missing_key)
+
+    assert findings[0].verdict == "violation"
+    assert findings[1].verdict == "unsure"
+    assert findings[1].unsure_reason == "PROVIDER_ERROR"
+
+
+def test_invalid_schema_twice_calls_provider_twice_then_unsure() -> None:
+    provider = ScriptedProvider(["not json", '{"results": "nope"}'])
+    findings, _ = _check_mixed(lambda: provider)
+
+    assert provider.calls == 2
+    assert findings[1].verdict == "unsure"
+    assert findings[1].unsure_reason == "INVALID_SCHEMA"
+
+
+def test_invalid_then_valid_uses_second_output_through_guardrail() -> None:
+    provider = ScriptedProvider(["not json", VALID_PASS_C2])
+    findings, cost = _check_mixed(lambda: provider)
+
+    assert provider.calls == 2
+    assert findings[1].verdict == "pass"
+    assert cost == pytest.approx(0.02)
+
+
+def _check_forbidden_sort(code: str):
+    sanitized, original = sanitize_cpp_preserving_lines(code)
+    return check_forbidden_constraint(C1_SORT, sanitized, original)
+
+
+def test_hard_rule_catches_std_ranges_sort() -> None:
+    res = _check_forbidden_sort(
+        "#include <algorithm>\n"
+        "#include <vector>\n"
+        "int main() {\n"
+        "    std::vector<int> v{3, 1, 2};\n"
+        "    std::ranges::sort(v);\n"
+        "}\n"
+    )
+    assert res.verdict == "violation"
+    assert [e.line for e in res.evidence] == [5]
+
+
+def test_hard_rule_passes_unrelated_ranges_namespace() -> None:
+    res = _check_forbidden_sort(
+        "#include <vector>\n"
+        "int main() {\n"
+        "    std::vector<int> v{3, 1, 2};\n"
+        "    mylib::ranges::sort(v);\n"
+        "}\n"
+    )
+    assert res.verdict == "pass"
+
+
+def test_hard_rule_catches_bare_ranges_under_using_namespace_std() -> None:
+    res = _check_forbidden_sort(
+        "#include <algorithm>\n"
+        "#include <vector>\n"
+        "using namespace std;\n"
+        "int main() {\n"
+        "    vector<int> v{3, 1, 2};\n"
+        "    ranges::sort(v);\n"
+        "}\n"
+    )
+    assert res.verdict == "violation"
+    assert [e.line for e in res.evidence] == [6]
+
+
+def test_hard_rule_passes_using_declaration_of_similar_name() -> None:
+    res = _check_forbidden_sort(
+        "#include <algorithm>\n"
+        "#include <vector>\n"
+        "using std::sort_heap;\n"
+        "int main() {\n"
+        "    std::vector<int> v{3, 1, 2};\n"
+        "    sort_heap(v.begin(), v.end());\n"
+        "}\n"
+    )
+    assert res.verdict == "pass"
+
+
+def test_hard_rule_passes_similar_namespace_using_directive() -> None:
+    res = _check_forbidden_sort(
+        "namespace stdx { void sort(int* a); }\n"
+        "using namespace stdx;\n"
+        "int main() {\n"
+        "    int a[1] = {1};\n"
+        "    sort(a);\n"
+        "}\n"
+    )
+    assert res.verdict == "pass"
+
+
+def test_hard_rule_catches_function_like_macro_alias() -> None:
+    code = (
+        "#include <algorithm>\n"
+        "#define SORT_ALL(v) std::sort((v).begin(), (v).end())\n"
+        "int main() { std::vector<int> a; SORT_ALL(a); }\n"
+    )
+    san, orig = sanitize_cpp_preserving_lines(code)
+    res = check_forbidden_constraint(C1_SORT, san, orig)
+    assert res.verdict == "violation"
+    assert res.evidence[0].line == 2
+
+
+def test_response_model_only_accepts_requested_constraint_ids() -> None:
+    from pydantic import ValidationError
+
+    from leetkob_checker.llm_provider import build_response_model
+
+    model = build_response_model(["C1", "C2"])
+    ok = '{"results":[{"constraint":"C2","verdict":"pass","evidence":[],"reason":"ok"}]}'
+    model.model_validate_json(ok)
+    echoed = (
+        '{"results":[{"constraint":"C2: Sort with a merge sort you wrote yourself.",'
+        '"verdict":"pass","evidence":[],"reason":"ok"}]}'
+    )
+    with pytest.raises(ValidationError):
+        model.model_validate_json(echoed)
+    schema = model.model_json_schema()
+    assert "C2" in json.dumps(schema) and "C3" not in json.dumps(schema)
+
+
+def test_rate_limiter_spaces_calls_by_min_interval() -> None:
+    from leetkob_checker.llm_provider import MinIntervalLimiter
+
+    now = [100.0]
+    slept: list[float] = []
+
+    def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    limiter = MinIntervalLimiter(4.0, clock=lambda: now[0], sleep=fake_sleep)
+    limiter.wait()
+    now[0] += 1.0
+    limiter.wait()
+    assert slept == [pytest.approx(3.0)]
+    now[0] += 10.0
+    limiter.wait()
+    assert len(slept) == 1
+
+
+def test_provider_throttle_runs_outside_the_timed_attempt() -> None:
+    class ThrottledProvider:
+        model_name = "throttled"
+        calls = 0
+        throttled = 0
+
+        def throttle(self) -> None:
+            ThrottledProvider.throttled += 1
+            time.sleep(0.3)
+
+        def evaluate_semantic_constraints(self, *_args, **_kwargs) -> tuple[str, float]:
+            ThrottledProvider.calls += 1
+            return '{"results":[{"constraint":"C2","verdict":"pass","evidence":[],"reason":"ok"}]}', 0.0
+
+    findings, _ = check_submission_constraints(
+        statement_md="Sort array",
+        constraints=[C2_MERGE],
+        source_code="int main() {}\n",
+        provider_factory=ThrottledProvider,
+        timeout_seconds=0.2,
+    )
+    assert findings[0].verdict == "pass"
+    assert ThrottledProvider.calls == 1
+    assert ThrottledProvider.throttled == 1

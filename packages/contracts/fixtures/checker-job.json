@@ -1,0 +1,20 @@
+{
+  "jobId": "5b0c6f0e-3a43-4d6e-8f55-0d1f6c3b7a01",
+  "submissionId": "8f1d2a64-7c1e-4b0a-9a55-2f6e4c9d1b02",
+  "labId": "c3e9a7b2-1d44-4f8e-a6b3-5e0f7d2c8a03",
+  "statementMd": "# Sort and merge\n\nSort the array in ascending order.\n",
+  "sourceCode": "#include <bits/stdc++.h>\nint main() {\n  std::vector<int> a{3, 1, 2};\n  std::sort(a.begin(), a.end());\n  return 0;\n}\n",
+  "constraints": [
+    {
+      "id": "C1",
+      "description": "Do not call `std::sort`, `std::stable_sort` or any library sort.",
+      "deduction": 2
+    },
+    {
+      "id": "C2",
+      "description": "Implement the ordering with your own merge sort.",
+      "deduction": 3
+    }
+  ],
+  "labSpentUsd": 0
+}

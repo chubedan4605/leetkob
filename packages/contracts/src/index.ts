@@ -54,6 +54,8 @@ export const UnsureReasonSchema = z.enum([
   "EVIDENCE_LINE_MISMATCH",
   "TIMEOUT",
   "COST_BUDGET_EXCEEDED",
+  "MODEL_OFF",
+  "PROVIDER_ERROR",
 ]);
 export type UnsureReason = z.infer<typeof UnsureReasonSchema>;
 
@@ -155,13 +157,47 @@ export const CheckerProposalItemSchema = z.object({
 });
 export type CheckerProposalItem = z.infer<typeof CheckerProposalItemSchema>;
 
+/**
+ * Redis list keys of the checker queue. Producers LPUSH; the checker takes jobs with
+ * BLMOVE RIGHT LEFT (FIFO, `jobs` -> `processing`); the API consumes `results` with BRPOP.
+ * Delivery is at-least-once, so consumers must dedupe CheckRun on `jobId`.
+ */
+export const CHECKER_QUEUE_KEYS = {
+  jobs: "checker:jobs",
+  processing: "checker:processing",
+  results: "checker:results",
+  dead: "checker:dead",
+} as const;
+
+export const CheckerJobPayloadSchema = z.object({
+  jobId: z.string().uuid(),
+  submissionId: z.string().uuid(),
+  labId: z.string().uuid(),
+  statementMd: z.string(),
+  sourceCode: z.string(),
+  // `id` is the constraint code (`C1`), matching CheckerProposalItem.constraintId.
+  constraints: z
+    .array(
+      z.object({
+        id: z.string(),
+        description: z.string(),
+        deduction: z.number().min(0).max(10),
+      }),
+    )
+    .min(1),
+  labSpentUsd: z.number().nonnegative(),
+});
+export type CheckerJobPayload = z.infer<typeof CheckerJobPayloadSchema>;
+
 export const CheckerResultPayloadSchema = z.object({
+  jobId: z.string().uuid(),
   submissionId: z.string().uuid(),
   labId: z.string().uuid(),
   model: z.string(),
   promptVersion: z.string(),
   results: z.array(CheckerProposalItemSchema),
   checkedAt: z.string().datetime(),
+  costUsd: z.number().nonnegative(),
 });
 export type CheckerResultPayload = z.infer<typeof CheckerResultPayloadSchema>;
 

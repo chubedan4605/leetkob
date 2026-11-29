@@ -1,0 +1,1 @@
+Gate S3: check-dev-set exit 0; 3 problems/30 solutions/52 pairs; hard-rule-only run on dev set: 0 wrongful, 1 miss (sort-merge/s03 function-like macro) -> fixed inline in hard_rules.py (preproc_function_def) with test test_hard_rule_catches_function_like_macro_alias (RED then GREEN); deviation c++20 marker folded into spec/proposal R-011
