@@ -143,7 +143,10 @@ export function App() {
             </button>
 
             {/* Forum-style horizontal nav tabs with bottom indicator */}
-            <nav aria-label="Điều hướng chính" className="flex h-full min-w-0 items-center gap-0.5 sm:gap-1">
+            <nav
+              aria-label="Điều hướng chính"
+              className="flex h-full min-w-0 items-center gap-0.5 sm:gap-1"
+            >
               <button
                 type="button"
                 onClick={() => setActiveView("problems")}

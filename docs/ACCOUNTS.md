@@ -4,20 +4,20 @@ Danh sách tài khoản synthetic được seed tự động vào PostgreSQL b�
 
 ## 1. Danh sách tài khoản
 
-| Vai trò | Họ tên | Email | Mật khẩu | Lớp phụ trách / tham gia | Mã SV |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Admin** | Demo Admin | `admin@leetkob.test` | `AdminPassword123!` | Toàn hệ thống | — |
-| **TA (Lớp A)** | Demo TA Class A | `ta1@leetkob.test` | `TaOnePassword123!` | `CS101-A` | — |
-| **TA (Lớp B)** | Demo TA Class B | `ta2@leetkob.test` | `TaTwoPassword123!` | `CS101-B` | — |
-| **Student 1** | Demo Student One | `student1@leetkob.test` | `StudentOne123!` | `CS101-A` | `DEMO0001` |
-| **Student 2** | Demo Student Two | `student2@leetkob.test` | `StudentTwo123!` | `CS101-A` | `DEMO0002` |
+| Vai trò        | Họ tên           | Email                   | Mật khẩu            | Lớp phụ trách / tham gia | Mã SV      |
+| :------------- | :--------------- | :---------------------- | :------------------ | :----------------------- | :--------- |
+| **Admin**      | Demo Admin       | `admin@leetkob.test`    | `AdminPassword123!` | Toàn hệ thống            | —          |
+| **TA (Lớp A)** | Demo TA Class A  | `ta1@leetkob.test`      | `TaOnePassword123!` | `CS101-A`                | —          |
+| **TA (Lớp B)** | Demo TA Class B  | `ta2@leetkob.test`      | `TaTwoPassword123!` | `CS101-B`                | —          |
+| **Student 1**  | Demo Student One | `student1@leetkob.test` | `StudentOne123!`    | `CS101-A`                | `DEMO0001` |
+| **Student 2**  | Demo Student Two | `student2@leetkob.test` | `StudentTwo123!`    | `CS101-A`                | `DEMO0002` |
 
 ## 2. Danh sách lớp học mặc định
 
-| Mã lớp | Tên lớp | Mã tham gia (Invite Code) | Class ID |
-| :--- | :--- | :--- | :--- |
-| `CS101-A` | Intro to C++ — Class A | `JOIN-CS101-A` | `11111111-1111-4111-8111-111111111101` |
-| `CS101-B` | Intro to C++ — Class B | `JOIN-CS101-B` | `11111111-1111-4111-8111-111111111102` |
+| Mã lớp    | Tên lớp                | Mã tham gia (Invite Code) | Class ID                               |
+| :-------- | :--------------------- | :------------------------ | :------------------------------------- |
+| `CS101-A` | Intro to C++ — Class A | `JOIN-CS101-A`            | `11111111-1111-4111-8111-111111111101` |
+| `CS101-B` | Intro to C++ — Class B | `JOIN-CS101-B`            | `11111111-1111-4111-8111-111111111102` |
 
 ## 3. Phân quyền cô lập theo lớp (FAQ-01)
 

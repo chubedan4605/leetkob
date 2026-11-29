@@ -18,25 +18,25 @@
 
 ## 1. Đóng gói & Nộp bài ("What you hand in" & "How to submit")
 
-- [ ] Repository GitHub để chế độ **public**.
+- [x] Repository GitHub để chế độ **public**.
 - [ ] Tag đúng commit nộp là **`pa3`** và đã push tag lên remote (`git tag pa3 && git push origin pa3`).
 - [ ] Bản **deployment đang chạy online** và duy trì chạy liên tục từ hạn nộp **đến khi có điểm PA#4** (Red Team sẽ tấn công ở PA#4).
 - [ ] Có file **`PA3.md`** ở thư mục gốc repo, chứa đầy đủ 6 nội dung:
   - [ ] URL deployment đang hoạt động.
-  - [ ] 5 tài khoản test synthetic (1 Admin, 2 TA khác lớp, 2 Student cùng lớp TA 1) — không chứa dữ liệu thật, đã đặt spending cap cho LLM API.
+  - [x] 5 tài khoản test synthetic (1 Admin, 2 TA khác lớp, 2 Student cùng lớp TA 1) — không chứa dữ liệu thật, đã đặt spending cap cho LLM API.
   - [ ] Link **CI run của tag `pa3`** có chạy toàn bộ bài test tấn công sandbox.
-  - [ ] Lệnh chạy checker CLI, dòng lệnh `docker build` cho checker image, và cờ tắt model (`MODEL_OFF=1`).
-  - [ ] Đường dẫn thư mục **kết quả chạy thật trên dev-set** đã commit (gồm file prediction + report của `eval.mjs`, không chỉ ghi 3 con số).
+  - [x] Lệnh chạy checker CLI, dòng lệnh `docker build` cho checker image, và cờ tắt model (`MODEL_OFF=1`).
+  - [x] Đường dẫn thư mục **kết quả chạy thật trên dev-set** đã commit (gồm file prediction + report của `eval.mjs`, không chỉ ghi 3 con số).
   - [ ] Link **video quay màn hình ≤ 5 phút** minh họa luồng Tiêu chí 1 trên deployment (dùng dự phòng nếu server chết khi chấm).
-- [ ] Có file **`SELF_ASSESSMENT_REPORT.md`** trong file `.zip`:
-  - [ ] Đủ 8 dòng tương ứng 8 tiêu chí chấm điểm.
-  - [ ] Mỗi dòng có **điểm tự chấm** và **bằng chứng cụ thể** (file / commit / PR / CI run).
-  - [ ] Có mục ngắn **"what we did not manage"** (những phần chưa hoàn thiện).
-  - [ ] Tổng điểm trong bảng khớp chính xác với `<total>` trong tên file `.zip`.
-  - [ ] Kiểm tra độ lệch tự chấm nằm trong **±10 điểm** (tránh bị trừ điểm Honesty adjustment; thiếu file bị trừ −10).
+- [x] Có file **`SELF_ASSESSMENT_REPORT.md`** trong file `.zip`:
+  - [x] Đủ 8 dòng tương ứng 8 tiêu chí chấm điểm.
+  - [x] Mỗi dòng có **điểm tự chấm** và **bằng chứng cụ thể** (file / commit / PR / CI run).
+  - [x] Có mục ngắn **"what we did not manage"** (những phần chưa hoàn thiện).
+  - [x] Tổng điểm trong bảng khớp chính xác với `<total>` trong tên file `.zip`.
+  - [x] Kiểm tra độ lệch tự chấm nằm trong **±10 điểm** (tránh bị trừ điểm Honesty adjustment; thiếu file bị trừ −10).
 - [ ] File **`.zip`** nộp lên Classroom:
   - [ ] Nén toàn bộ repo **BAO GỒM cả thư mục `.git`**.
-  - [ ] Đặt tên đúng định dạng (MSSV tăng dần, nối bằng `-`, sau đó `_<total>.zip`): `<StudentID1>-<StudentID2>-<StudentID3>_<total>.zip`.
+  - [ ] Đặt tên đúng định dạng (MSSV tăng dần, nối bằng `-`, sau đó `_<total>.zip`): `23120289-23120321-23120322_92.zip`.
   - [ ] 1 thành viên đại diện nộp bằng tài khoản `<StudentID>@student.hcmus.edu.vn`.
 
 ---
