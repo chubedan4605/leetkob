@@ -204,3 +204,60 @@ export async function submitSolutionApi(
     },
   );
 }
+
+export interface ReviewQueueFindingDto {
+  id: string;
+  labId: string;
+  submissionId: string;
+  studentId: string;
+  constraintId: string;
+  constraintCode?: string;
+  constraintText?: string;
+  deduction?: number;
+  sourceCode?: string;
+  source: "HARD_RULE" | "LLM";
+  verdict: "pass" | "violation" | "unsure";
+  unsureReason?:
+    | "MODEL_RETURNED_UNSURE"
+    | "INVALID_SCHEMA"
+    | "EVIDENCE_LINE_MISMATCH"
+    | "TIMEOUT"
+    | "COST_BUDGET_EXCEEDED";
+  evidence: Array<{ line: number; text: string }>;
+  reason: string;
+  model: string;
+  promptVersion: string;
+  isSampledPass: boolean;
+  taDecision: "PENDING" | "APPROVED_VIOLATION" | "APPROVED_PASS" | "REJECTED";
+  createdAt: string;
+}
+
+export async function getReviewQueueApi(labId: string): Promise<{
+  labId: string;
+  total: number;
+  pendingCount: number;
+  items: ReviewQueueFindingDto[];
+}> {
+  return apiRequest(`/labs/${labId}/review-queue`);
+}
+
+export async function decideFindingApi(
+  findingId: string,
+  payload: {
+    decision: "APPROVED_VIOLATION" | "APPROVED_PASS" | "REJECTED";
+    evidenceLine?: number;
+  },
+): Promise<{ finding: ReviewQueueFindingDto }> {
+  return apiRequest(`/findings/${findingId}/decision`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function publishLabApi(labId: string): Promise<{
+  labId: string;
+  publishedAt: string;
+  idempotentReplay: boolean;
+}> {
+  return apiRequest(`/labs/${labId}/publish`, { method: "POST" });
+}
