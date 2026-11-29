@@ -64,7 +64,8 @@ node scripts/eval.mjs --dataset apps/checker/sample_dataset --predictions apps/c
 
 ---
 
-## 4. Chuẩn lỗi API & Ghi nhận AI-LOG
+## 4. Chuẩn lỗi API, Skills & Ghi nhận AI-LOG
 
 - **Mọi lỗi HTTP** từ `apps/api` bắt buộc trả định dạng **RFC 9457 Problem Details** (`Content-Type: application/problem+json`) gồm `type`, `title`, `status`, `detail`, `instance`.
+- **Workspace Skills (`.agents/skills/`):** Bộ 9 skills (5 skills đặc thù LeeTKOB cho R1/R2/R3/PO + 4 skills cộng đồng từ `obra/superpowers` và `vercel-labs/agent-skills`) được tự động nạp theo ngữ cảnh. Xem danh mục đầy đủ tại [`.agents/skills/README.md`](./.agents/skills/README.md).
 - Mỗi công việc có sử dụng AI phải được thành viên thực hiện ghi ngay một mục vào `AI-LOG.md` (`Tool`, `Asked for`, `Kept`, `Changed`, `Rejected`, `By hand`).

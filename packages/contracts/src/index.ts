@@ -90,7 +90,14 @@ export const SubmissionResponseSchema = z.object({
 });
 export type SubmissionResponse = z.infer<typeof SubmissionResponseSchema>;
 
-// --- Queue Contracts (Gateway -> Judge -> Checker -> Gateway — Proposal Section 5.3) ---
+// --- Queue Contracts (Gateway -> Judge -> Checker -> Gateway — Proposal Section 5.3 & PA#3 T05) ---
+export const QUEUE_KEYS = {
+  JUDGE_JOBS: "leetkob:queue:judge:jobs",
+  JUDGE_PROCESSING: "leetkob:queue:judge:processing",
+  JUDGE_RESULTS: "leetkob:queue:judge:results",
+  JUDGE_DLQ: "leetkob:queue:judge:dlq",
+} as const;
+
 export const JudgeJobPayloadSchema = z.object({
   jobId: z.string().uuid(),
   submissionId: z.string().uuid(),

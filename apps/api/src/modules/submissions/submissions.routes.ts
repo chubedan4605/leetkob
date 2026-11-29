@@ -4,17 +4,14 @@ import { z } from "zod";
 import {
   CreateSubmissionBodySchema,
   SANDBOX_DEFAULTS,
+  type JudgeJobPayload,
   type SubmissionResponse,
 } from "@leetkob/contracts";
 import { ProblemError } from "../../common/problem-error.js";
 import type { AuthPrincipal, SubmissionsRepository } from "./submissions.repository.js";
 
 export interface JudgeQueueEnqueuer {
-  enqueueSubmission(payload: {
-    submissionId: string;
-    labId: string;
-    sourceCode: string;
-  }): Promise<void>;
+  enqueueSubmission(payload: JudgeJobPayload): Promise<void>;
 }
 
 const LabIdParamsSchema = z.object({
@@ -188,9 +185,13 @@ export function registerSubmissionRoutes(
     });
 
     await deps.queue.enqueueSubmission({
+      jobId: crypto.randomUUID(),
       submissionId: created.id,
       labId: created.labId,
       sourceCode: created.sourceCode,
+      cpuTimeLimitSeconds: lab.cpuTimeLimitSeconds,
+      memoryLimitMb: lab.memoryLimitMb,
+      testCases: lab.testCases ?? [],
     });
 
     const responsePayload: SubmissionResponse = {
@@ -274,6 +275,56 @@ export function registerSubmissionRoutes(
       labId,
       publishedAt: (lab.publishedAt ?? now).toISOString(),
       idempotentReplay: alreadyPublished,
+    });
+  });
+
+  /**
+   * GET /api/v1/labs/:labId/review-queue
+   * Theo FAQ-01 & FAQ-08: Chỉ TA phụ trách lớp của lab mới xem được Review Queue;
+   * sinh viên và TA lớp khác bị chặn với RFC 9457 403 Forbidden.
+   */
+  app.get("/api/v1/labs/:labId/review-queue", async (request, reply) => {
+    const principal = authenticateRequest(request.headers.authorization);
+    const { labId } = LabIdParamsSchema.parse(request.params);
+
+    const lab = await deps.repo.findLabById(labId);
+    if (!lab) {
+      throw new ProblemError({
+        status: 404,
+        typeSlug: "lab-not-found",
+        title: "Lab not found",
+        detail: `No lab exists with id ${labId}.`,
+        code: "LAB_NOT_FOUND",
+      });
+    }
+
+    if (principal.role !== "TA") {
+      throw new ProblemError({
+        status: 403,
+        typeSlug: "forbidden-class-access",
+        title: "Only class TAs may access the review queue",
+        detail: "Students cannot view constraint findings before publication (FAQ-01, FAQ-08).",
+        code: "FORBIDDEN_ROLE",
+      });
+    }
+
+    const isClassTa = await deps.repo.isClassMember(lab.classId, principal.userId, "TA");
+    if (!isClassTa) {
+      throw new ProblemError({
+        status: 403,
+        typeSlug: "forbidden-class-access",
+        title: "TA is not assigned to this lab's class",
+        detail: `TA ${principal.userId} cannot access review queue of class ${lab.classId} (FAQ-01).`,
+        code: "NOT_CLASS_TA",
+      });
+    }
+
+    const items = await deps.repo.listReviewQueueByLab(labId);
+    return reply.status(200).send({
+      labId,
+      total: items.length,
+      pendingCount: items.filter((i) => i.taDecision === "PENDING").length,
+      items,
     });
   });
 

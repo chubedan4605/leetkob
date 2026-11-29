@@ -1,5 +1,8 @@
+import { Redis } from "ioredis";
 import type { JudgeJobPayload, JudgeResultPayload, JudgeTestCaseVerdict } from "@leetkob/contracts";
+import { DockerSandboxExecutor } from "./docker-sandbox.js";
 import { assertZeroSecretsInJudgeEnv } from "./sandbox.js";
+import { JudgeQueueRunner, RedisWorkerQueueClient } from "./queue-runner.js";
 
 export interface SandboxExecutor {
   compile(sourceCode: string): Promise<{ ok: true } | { ok: false; message: string }>;
@@ -68,8 +71,26 @@ export async function processJudgeJob(
   };
 }
 
-// Entrypoint guard when launched as standalone Judge Worker process
-if (import.meta.url === `file://${process.argv[1]}`) {
+export async function startStandaloneJudgeWorker(
+  executor: SandboxExecutor = new DockerSandboxExecutor(),
+): Promise<void> {
+  // MUST validate zero secrets BEFORE opening Redis connection (Chuẩn 9)
   assertZeroSecretsInJudgeEnv(process.env);
-  console.log("[leetkob-judge] Sandbox security boundary verified (zero secrets). Worker ready.");
+  const redisUrl = process.env.JUDGE_REDIS_URL ?? "redis://localhost:6379";
+  const redis = new Redis(redisUrl);
+  const queueClient = new RedisWorkerQueueClient(redis);
+  const runner = new JudgeQueueRunner(queueClient, executor);
+
+  const shutdown = async () => {
+    runner.stop();
+    await redis.quit();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
+
+  console.log(
+    "[leetkob-judge] Standalone worker started (zero secrets verified). Listening on Redis queue...",
+  );
+  await runner.runLoop({ blockTimeoutSeconds: 2 });
 }
