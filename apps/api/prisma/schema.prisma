@@ -132,14 +132,16 @@ model Lab {
 }
 
 model TestCase {
-  id             String            @id @default(uuid()) @db.Uuid
-  labId          String            @db.Uuid
-  orderIndex     Int
-  inputStorageKey  String
-  outputStorageKey String
-  isSample       Boolean           @default(false)
-  lab            Lab               @relation(fields: [labId], references: [id], onDelete: Cascade)
-  judgeResults   JudgeTestResult[]
+  id               String            @id @default(uuid()) @db.Uuid
+  labId            String            @db.Uuid
+  orderIndex       Int
+  inputStorageKey  String            @default("")
+  outputStorageKey String            @default("")
+  inputText        String            @default("")
+  outputText       String            @default("")
+  isSample         Boolean           @default(false)
+  lab              Lab               @relation(fields: [labId], references: [id], onDelete: Cascade)
+  judgeResults     JudgeTestResult[]
 
   @@unique([labId, orderIndex])
 }

@@ -114,3 +114,56 @@ export async function loginApi(
 export async function fetchMeApi(token: string): Promise<{ user: AuthUser }> {
   return apiRequest<{ user: AuthUser }>("/auth/me", { token });
 }
+
+export interface LabTestCaseDto {
+  testCaseId?: string;
+  orderIndex?: number;
+  input: string;
+  expectedOutput: string;
+  isSample: boolean;
+}
+
+export interface LabConstraintDto {
+  id?: string;
+  code: string;
+  type?: "FORBIDDEN_LIST" | "SEMANTIC";
+  description: string;
+  deduction: number;
+}
+
+export interface LabDto {
+  id: string;
+  classId: string;
+  title: string;
+  statementMd: string;
+  opensAt: string;
+  dueAt: string;
+  publishedAt: string | null;
+  cpuTimeLimitSeconds: number;
+  memoryLimitMb: number;
+  maxCostUsd: number;
+  spentCostUsd: number;
+  totalTestCases: number;
+  testCases: LabTestCaseDto[];
+  constraints: LabConstraintDto[];
+}
+
+export interface CreateLabRequest {
+  classId: string;
+  title: string;
+  statementMd: string;
+  opensAt?: string;
+  dueAt: string;
+  cpuTimeLimitSeconds: number;
+  memoryLimitMb: number;
+  testCases: Array<{ input: string; expectedOutput: string; isSample: boolean }>;
+  constraints: Array<{ code: string; description: string; deduction: number }>;
+}
+
+export async function listLabsApi(): Promise<{ labs: LabDto[] }> {
+  return apiRequest<{ labs: LabDto[] }>("/labs");
+}
+
+export async function createLabApi(payload: CreateLabRequest): Promise<{ lab: LabDto }> {
+  return apiRequest<{ lab: LabDto }>("/labs", { method: "POST", body: payload });
+}

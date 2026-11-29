@@ -22,8 +22,33 @@ export interface LabTestCaseRecord {
 
 export interface LabConstraintRecord {
   id: string;
+  code?: string;
+  type?: "FORBIDDEN_LIST" | "SEMANTIC";
   description: string;
   deduction: number;
+}
+
+export interface CreateLabInput {
+  classId: string;
+  title: string;
+  statementMd: string;
+  opensAt: Date;
+  dueAt: Date;
+  cpuTimeLimitSeconds: number;
+  memoryLimitMb: number;
+  maxCostUsd?: number;
+  testCases: Array<{
+    orderIndex: number;
+    input: string;
+    expectedOutput: string;
+    isSample: boolean;
+  }>;
+  constraints: Array<{
+    code: string;
+    type: "FORBIDDEN_LIST" | "SEMANTIC";
+    description: string;
+    deduction: number;
+  }>;
 }
 
 export interface LabRecord {
@@ -36,6 +61,8 @@ export interface LabRecord {
   publishedAt: Date | null;
   cpuTimeLimitSeconds: number;
   memoryLimitMb: number;
+  maxCostUsd?: number;
+  spentCostUsd?: number;
   testCases?: LabTestCaseRecord[];
   constraints?: LabConstraintRecord[];
 }
@@ -75,6 +102,9 @@ export interface SavedVerdictRecord {
 
 export interface SubmissionsRepository {
   findLabById(labId: string): Promise<LabRecord | null>;
+  createLab(input: CreateLabInput): Promise<LabRecord>;
+  listLabsByClassIds(classIds: string[]): Promise<LabRecord[]>;
+  listAllLabs(): Promise<LabRecord[]>;
   isClassMember(classId: string, userId: string, role: "TA" | "STUDENT"): Promise<boolean>;
   findByIdempotencyKey(
     labId: string,
@@ -129,6 +159,48 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
 
   async findLabById(labId: string): Promise<LabRecord | null> {
     return this.labs.get(labId) ?? null;
+  }
+
+  async createLab(input: CreateLabInput): Promise<LabRecord> {
+    const labId = crypto.randomUUID();
+    const record: LabRecord = {
+      id: labId,
+      classId: input.classId,
+      title: input.title,
+      statementMd: input.statementMd,
+      opensAt: input.opensAt,
+      dueAt: input.dueAt,
+      publishedAt: null,
+      cpuTimeLimitSeconds: input.cpuTimeLimitSeconds,
+      memoryLimitMb: input.memoryLimitMb,
+      maxCostUsd: input.maxCostUsd ?? 1.0,
+      spentCostUsd: 0.0,
+      testCases: input.testCases.map((tc) => ({
+        testCaseId: crypto.randomUUID(),
+        orderIndex: tc.orderIndex,
+        input: tc.input,
+        expectedOutput: tc.expectedOutput,
+        isSample: tc.isSample,
+      })),
+      constraints: input.constraints.map((c) => ({
+        id: c.code,
+        code: c.code,
+        type: c.type,
+        description: c.description,
+        deduction: c.deduction,
+      })),
+    };
+    this.labs.set(labId, record);
+    return record;
+  }
+
+  async listLabsByClassIds(classIds: string[]): Promise<LabRecord[]> {
+    const allowed = new Set(classIds);
+    return [...this.labs.values()].filter((lab) => allowed.has(lab.classId));
+  }
+
+  async listAllLabs(): Promise<LabRecord[]> {
+    return [...this.labs.values()];
   }
 
   async isClassMember(classId: string, userId: string, role: "TA" | "STUDENT"): Promise<boolean> {
