@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
-import type { JudgeResultPayload, JudgeVerdict, UserRole } from "@leetkob/contracts";
+import type {
+  CheckerProposalItem,
+  JudgeResultPayload,
+  JudgeVerdict,
+  TaDecision,
+  UserRole,
+} from "@leetkob/contracts";
 
 export interface AuthPrincipal {
   userId: string;
@@ -14,16 +20,36 @@ export interface LabTestCaseRecord {
   isSample: boolean;
 }
 
+export interface LabConstraintRecord {
+  id: string;
+  description: string;
+  deduction: number;
+}
+
 export interface LabRecord {
   id: string;
   classId: string;
   title: string;
+  statementMd?: string;
   opensAt: Date;
   dueAt: Date;
   publishedAt: Date | null;
   cpuTimeLimitSeconds: number;
   memoryLimitMb: number;
   testCases?: LabTestCaseRecord[];
+  constraints?: LabConstraintRecord[];
+}
+
+export interface ReviewQueueFindingRecord extends CheckerProposalItem {
+  id: string;
+  labId: string;
+  submissionId: string;
+  studentId: string;
+  model: string;
+  promptVersion: string;
+  isSampledPass: boolean;
+  taDecision: TaDecision;
+  createdAt: Date;
 }
 
 export interface SubmissionRecord {
@@ -69,6 +95,10 @@ export interface SubmissionsRepository {
     result: JudgeResultPayload,
   ): Promise<{ inserted: boolean; record: SavedVerdictRecord }>;
   findSavedJudgeResult(submissionId: string): Promise<SavedVerdictRecord | null>;
+  saveReviewQueueFindings(
+    findings: Omit<ReviewQueueFindingRecord, "id" | "createdAt">[],
+  ): Promise<ReviewQueueFindingRecord[]>;
+  listReviewQueueByLab(labId: string): Promise<ReviewQueueFindingRecord[]>;
   countPendingReviewItems(labId: string): Promise<number>;
   markLabPublished(labId: string, publishedAt: Date): Promise<{ alreadyPublished: boolean }>;
 }
@@ -82,6 +112,7 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
   public readonly submissions = new Map<string, SubmissionRecord>();
   public readonly judgeResults = new Map<string, SavedVerdictRecord>();
   public readonly verdictWriteCounts = new Map<string, number>();
+  public readonly reviewFindings = new Map<string, ReviewQueueFindingRecord>();
   public readonly pendingReviewCounts = new Map<string, number>();
 
   seedLab(lab: LabRecord): void {
@@ -194,8 +225,47 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
     return this.judgeResults.get(submissionId) ?? null;
   }
 
+  async saveReviewQueueFindings(
+    findings: Omit<ReviewQueueFindingRecord, "id" | "createdAt">[],
+  ): Promise<ReviewQueueFindingRecord[]> {
+    const saved: ReviewQueueFindingRecord[] = [];
+    for (const item of findings) {
+      const dedupKey = `${item.submissionId}:${item.constraintId}`;
+      const existing = this.reviewFindings.get(dedupKey);
+      if (existing) {
+        saved.push(existing);
+        continue;
+      }
+      const record: ReviewQueueFindingRecord = {
+        ...item,
+        id: crypto.randomUUID(),
+        createdAt: new Date(),
+      };
+      this.reviewFindings.set(dedupKey, record);
+      saved.push(record);
+    }
+    return saved;
+  }
+
+  async listReviewQueueByLab(labId: string): Promise<ReviewQueueFindingRecord[]> {
+    const items: ReviewQueueFindingRecord[] = [];
+    for (const f of this.reviewFindings.values()) {
+      if (f.labId === labId) {
+        items.push(f);
+      }
+    }
+    return items;
+  }
+
   async countPendingReviewItems(labId: string): Promise<number> {
-    return this.pendingReviewCounts.get(labId) ?? 0;
+    let pendingFromFindings = 0;
+    for (const f of this.reviewFindings.values()) {
+      if (f.labId === labId && f.taDecision === "PENDING") {
+        pendingFromFindings++;
+      }
+    }
+    const manualCount = this.pendingReviewCounts.get(labId) ?? 0;
+    return Math.max(pendingFromFindings, manualCount);
   }
 
   async markLabPublished(labId: string, publishedAt: Date): Promise<{ alreadyPublished: boolean }> {

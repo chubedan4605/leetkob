@@ -13,12 +13,22 @@ Rejected: giữ nguyên Java Spring Boot + MongoDB + Garage tự host từ bản
 By hand: kiểm tra đối chiếu các quy tắc nghiệp vụ với FAQ-01 → FAQ-14, cấu hình `.env` cục bộ và xác nhận kế hoạch sprint.
 
 ## 2026-11-29 — Xây dựng bộ Agent Skills cho repo (`.agents/skills/`)
+
 Tool: Antigravity (Gemini 4).
 Asked for: dựng bộ skills phù hợp cho repo LeeTKOB, kết hợp được các skills uy tín từ repo mã nguồn mở trên mạng.
 Kept: chuẩn thư mục `.agents/skills/<name>/SKILL.md` (`agentskills.io`); kéo 4 skills MIT từ `obra/superpowers` (`test-driven-development`, `systematic-debugging`, `verification-before-completion`) và `vercel-labs/agent-skills` (`vercel-composition-patterns`); viết 5 skills đặc thù cho R1 (`leetkob-api-contract`, `leetkob-prisma-postgres`), R2 (`leetkob-sandbox-security`), R3 (`leetkob-checker-eval`) và PO (`leetkob-po-faq-and-ailog`).
 Changed: đổi tên thư mục `composition-patterns` thành `vercel-composition-patterns` để khớp chính xác trường `name` trong YAML frontmatter; liên kết danh mục vào `AGENTS.md`.
 Rejected: cài hàng loạt skills SSR/Next.js không liên quan từ các bộ kỹ năng chung để tránh phình context và nhiễu trigger.
 By hand: kiểm tra cấu trúc frontmatter toàn bộ 9 skills và đối chiếu với các mốc PA#2–PA#5.
+
+## 2026-11-29 — Hoàn thiện toàn bộ phần việc PA#3 của Kan: Queue, Idempotency, Docker Sandbox 9 chuẩn, CI & Integration (Kan)
+
+Tool: Antigravity (Gemini 4).
+Asked for: triển khai lần lượt và commit tách bạch các task T05 (Queue & Worker), T06 (Idempotency tắt/bật worker), T07 (Docker Sandbox 9 chuẩn + compile cô lập), T12 (9+1 Attack Submissions C++), T13 (CI GitHub Actions trên push/PR/tag pa3) và T17 (nối Accepted -> Checker -> Review Queue) trên nhánh `feature/kan-task`.
+Kept: tách riêng API đẩy job sang Redis Queue (`LMOVE` / `BRPOPLPUSH` sang hàng chờ `processing` có thu hồi khi sập) và Judge Worker chạy tiến trình riêng không chứa DB/LLM key; lưu verdict đúng 1 lần theo `submissionId`; bộ 9+1 bài tấn công C++ thực tế (kèm `volatile` chống compiler optimize bỏ cấp phát 1 GiB RAM ở bài OOM); nối luồng `Accepted` gọi Python `tree-sitter-cpp` (`MODEL_OFF=1`) đổ vào TA Review Queue và khóa Publish trước khi duyệt.
+Changed: phát hiện lỗi kỹ thuật của bản thiết kế đầu dùng `docker cp` vào container có `--tmpfs /tmp` (Docker tmpfs khi start sẽ che mất file copy ở overlay layer) -> đổi sang truyền mã nguồn và POSIX `tar` qua `stdin` của `docker run -i` không cần mount host `-v`; bỏ cờ `--rm` trên container chạy bài để kịp kiểm tra `docker inspect --format={{.State.OOMKilled}}` phân biệt chính xác `MLE` với `TLE` rồi dọn trong khối `finally`; bổ sung `.gitattributes` + `sed -i 's/\r$//'` tránh lỗi CRLF trên Linux CI cho script `.sh`.
+Rejected: chạy `g++` trên host ngoài sandbox; truyền trực tiếp `GEMINI_API_KEY` hay kết nối DB vào tiến trình `apps/judge` (vi phạm ranh giới bảo mật Chuẩn 9); chạy Prettier format đè lên thư mục `.agents/skills/` bên thứ ba (thêm `.prettierignore`).
+By hand: rà soát đủ 9+1 tiêu chí trên tab `Sandbox_9_Chuan` và Rubric Tiêu chí 2 (20đ), kiểm tra lịch sử commit tách bạch từng task trên nhánh `feature/kan-task`.
 
 ---
 
