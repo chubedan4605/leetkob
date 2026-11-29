@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CheckerJobPayloadSchema, type JudgeResultPayload } from "@leetkob/contracts";
 import { buildApp } from "../../app.js";
@@ -9,7 +10,14 @@ import {
   CheckerResultConsumer,
   InMemoryCheckerQueueTransport,
   createAcceptedToRedisCheckerConsumer,
+  parseCheckerResultMessage,
 } from "./checker-redis-bridge.js";
+
+// The same fixture the Python worker's contract test validates its output against.
+const WORKER_RESULT_FIXTURE = readFileSync(
+  new URL("../../../../../packages/contracts/fixtures/checker-result.json", import.meta.url),
+  "utf8",
+);
 
 const JWT_SECRET = "bridge-test-jwt-secret-32-chars-minimum";
 const IDEM_KEY_1 = "11111111-2222-4333-8444-555555555551";
@@ -124,6 +132,7 @@ describe("PA#3 T04 + TV3 Redis Checker Bridge (Judge AC -> checker:jobs -> check
     // 3. TV3 Checker worker pushes result onto Redis `checker:results` (supporting snake_case or camelCase)
     await checkerTransport.pushCheckerResult(
       JSON.stringify({
+        job_id: queuedCheckerJob.jobId,
         submission_id: submissionId,
         lab_id: lab.id,
         model: "gemini-3.1-flash-lite",
@@ -223,5 +232,31 @@ describe("PA#3 T04 + TV3 Redis Checker Bridge (Judge AC -> checker:jobs -> check
     );
     await judgeConsumer.drainAll();
     expect(checkerTransport.jobs).toHaveLength(1); // Still only the AC submission!
+  });
+});
+
+describe("checker:results parsing and dead-lettering", () => {
+  it("parses the worker's result message without dropping jobId", () => {
+    const parsed = parseCheckerResultMessage(WORKER_RESULT_FIXTURE);
+    const fixture = JSON.parse(WORKER_RESULT_FIXTURE) as { jobId: string };
+    expect(parsed.jobId).toBe(fixture.jobId);
+    expect(parsed.results.map((r) => r.unsureReason)).toEqual([undefined, "MODEL_OFF"]);
+  });
+
+  it("moves an unparseable result to the dead list and keeps draining", async () => {
+    const checkerTransport = new InMemoryCheckerQueueTransport();
+    await checkerTransport.pushCheckerResult("{not json");
+    await checkerTransport.pushCheckerResult(JSON.stringify({ submissionId: "x", results: [] }));
+    const consumer = new CheckerResultConsumer(
+      checkerTransport,
+      new InMemorySubmissionsRepository(),
+    );
+
+    await expect(consumer.drainAll()).resolves.toEqual([]);
+    expect(checkerTransport.results).toHaveLength(0);
+    expect(checkerTransport.dead).toHaveLength(2);
+    const firstDead = JSON.parse(checkerTransport.dead[1]!) as { raw: string; error: string };
+    expect(firstDead.raw).toBe("{not json");
+    expect(firstDead.error).not.toBe("");
   });
 });
