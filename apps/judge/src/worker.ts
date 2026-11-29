@@ -1,5 +1,6 @@
 import { Redis } from "ioredis";
 import type { JudgeJobPayload, JudgeResultPayload, JudgeTestCaseVerdict } from "@leetkob/contracts";
+import { DockerSandboxExecutor } from "./docker-sandbox.js";
 import { assertZeroSecretsInJudgeEnv } from "./sandbox.js";
 import { JudgeQueueRunner, RedisWorkerQueueClient } from "./queue-runner.js";
 
@@ -70,7 +71,9 @@ export async function processJudgeJob(
   };
 }
 
-export async function startStandaloneJudgeWorker(executor: SandboxExecutor): Promise<void> {
+export async function startStandaloneJudgeWorker(
+  executor: SandboxExecutor = new DockerSandboxExecutor(),
+): Promise<void> {
   // MUST validate zero secrets BEFORE opening Redis connection (Chuẩn 9)
   assertZeroSecretsInJudgeEnv(process.env);
   const redisUrl = process.env.JUDGE_REDIS_URL ?? "redis://localhost:6379";
