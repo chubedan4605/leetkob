@@ -1,0 +1,116 @@
+export interface AuthClassSummary {
+  id: string;
+  code: string;
+  name: string;
+  role: "ADMIN" | "TA" | "STUDENT";
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  studentCode: string | null;
+  globalRole: "ADMIN" | "USER";
+  role: "ADMIN" | "TA" | "STUDENT";
+  classes: AuthClassSummary[];
+}
+
+export interface ProblemDetailsErrorBody {
+  type?: string;
+  title?: string;
+  status?: number;
+  detail?: string;
+  code?: string;
+}
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const TOKEN_STORAGE_KEY = "leetkob_access_token";
+
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+export function getApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL as string | undefined;
+  return (configured && configured.trim().length > 0 ? configured : "/api/v1").replace(/\/$/, "");
+}
+
+export async function apiRequest<T>(
+  path: string,
+  opts: {
+    method?: string;
+    body?: unknown;
+    token?: string | null;
+    headers?: Record<string, string>;
+  } = {},
+): Promise<T> {
+  const token = opts.token !== undefined ? opts.token : getStoredToken();
+  const headers: Record<string, string> = {
+    ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...opts.headers,
+  };
+
+  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    method: opts.method ?? "GET",
+    headers,
+    ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+  });
+
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    let code: string | undefined;
+    try {
+      const problem = (await res.json()) as ProblemDetailsErrorBody;
+      detail = problem.detail ?? problem.title ?? detail;
+      code = problem.code;
+    } catch {
+      // Non-JSON error body
+    }
+    throw new ApiError(res.status, detail, code);
+  }
+
+  return (await res.json()) as T;
+}
+
+export async function loginApi(
+  email: string,
+  password: string,
+): Promise<{ accessToken: string; user: AuthUser }> {
+  return apiRequest<{ accessToken: string; user: AuthUser }>("/auth/login", {
+    method: "POST",
+    body: { email, password },
+    token: null,
+  });
+}
+
+export async function fetchMeApi(token: string): Promise<{ user: AuthUser }> {
+  return apiRequest<{ user: AuthUser }>("/auth/me", { token });
+}

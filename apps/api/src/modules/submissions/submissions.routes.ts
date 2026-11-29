@@ -7,8 +7,9 @@ import {
   type JudgeJobPayload,
   type SubmissionResponse,
 } from "@leetkob/contracts";
+import { authenticateRequest } from "../../common/auth.js";
 import { ProblemError } from "../../common/problem-error.js";
-import type { AuthPrincipal, SubmissionsRepository } from "./submissions.repository.js";
+import type { SubmissionsRepository } from "./submissions.repository.js";
 
 export interface JudgeQueueEnqueuer {
   enqueueSubmission(payload: JudgeJobPayload): Promise<void>;
@@ -26,54 +27,24 @@ const IdempotencyHeaderSchema = z
   .string({ required_error: "Idempotency-Key header is required" })
   .uuid("Idempotency-Key must be a valid UUID");
 
-/**
- * Extracts caller identity from Bearer token.
- * Format supported in dev/test harness: `Bearer <ROLE>:<USER_UUID>` (or JWT in production auth module).
- */
-function authenticateRequest(authHeader: string | undefined): AuthPrincipal {
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    throw new ProblemError({
-      status: 401,
-      typeSlug: "unauthorized",
-      title: "Authentication required",
-      detail: "Missing or malformed Authorization Bearer header.",
-      code: "UNAUTHORIZED",
-    });
-  }
-
-  const token = authHeader.slice("Bearer ".length).trim();
-  const [rolePart, userIdPart] = token.split(":");
-  const parsedRole = z.enum(["ADMIN", "TA", "STUDENT"]).safeParse(rolePart);
-  const parsedUuid = z.string().uuid().safeParse(userIdPart);
-
-  if (!parsedRole.success || !parsedUuid.success) {
-    throw new ProblemError({
-      status: 401,
-      typeSlug: "unauthorized",
-      title: "Invalid access token",
-      detail: "Bearer token could not be verified.",
-      code: "INVALID_TOKEN",
-    });
-  }
-
-  return { role: parsedRole.data, userId: parsedUuid.data };
-}
-
 export function registerSubmissionRoutes(
   app: FastifyInstance,
   deps: {
     repo: SubmissionsRepository;
     clock: () => Date;
     queue: JudgeQueueEnqueuer;
+    jwtSecret?: string;
   },
 ): void {
+  const authOpts = () => ({ jwtSecret: deps.jwtSecret, now: deps.clock() });
+
   /**
    * POST /api/v1/labs/:labId/submissions
    * Contract: docs/contract/post-lab-submissions.md (PA#2 Feature I3, D1, FAQ-01..05)
    */
   app.post("/api/v1/labs/:labId/submissions", async (request, reply) => {
     const receivedAt = deps.clock();
-    const principal = authenticateRequest(request.headers.authorization);
+    const principal = authenticateRequest(request.headers.authorization, authOpts());
     const { labId } = LabIdParamsSchema.parse(request.params);
     const idempotencyKey = IdempotencyHeaderSchema.parse(request.headers["idempotency-key"]);
 
@@ -214,7 +185,7 @@ export function registerSubmissionRoutes(
    */
   app.post("/api/v1/labs/:labId/publish", async (request, reply) => {
     const now = deps.clock();
-    const principal = authenticateRequest(request.headers.authorization);
+    const principal = authenticateRequest(request.headers.authorization, authOpts());
     const { labId } = LabIdParamsSchema.parse(request.params);
 
     const lab = await deps.repo.findLabById(labId);
@@ -284,7 +255,7 @@ export function registerSubmissionRoutes(
    * sinh viên và TA lớp khác bị chặn với RFC 9457 403 Forbidden.
    */
   app.get("/api/v1/labs/:labId/review-queue", async (request, reply) => {
-    const principal = authenticateRequest(request.headers.authorization);
+    const principal = authenticateRequest(request.headers.authorization, authOpts());
     const { labId } = LabIdParamsSchema.parse(request.params);
 
     const lab = await deps.repo.findLabById(labId);
@@ -333,7 +304,7 @@ export function registerSubmissionRoutes(
    * Realtime Judge Verdict stream via Server-Sent Events (Feature D4, FAQ-02: hides test input/output)
    */
   app.get("/api/v1/submissions/:submissionId/events", async (request, reply) => {
-    const principal = authenticateRequest(request.headers.authorization);
+    const principal = authenticateRequest(request.headers.authorization, authOpts());
     const { submissionId } = SubmissionIdParamsSchema.parse(request.params);
 
     const sub = await deps.repo.findSubmissionById(submissionId);

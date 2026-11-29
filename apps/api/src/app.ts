@@ -1,6 +1,9 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import { problemErrorHandler } from "./common/problem-error.js";
+import { InMemoryAuthRepository, type AuthRepository } from "./modules/auth/auth.repository.js";
+import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
+import { seedInMemoryDemoAccounts } from "./modules/auth/test-accounts.js";
 import {
   InMemorySubmissionsRepository,
   type SubmissionsRepository,
@@ -11,9 +14,11 @@ import {
 } from "./modules/submissions/submissions.routes.js";
 
 export interface BuildAppOptions {
+  authRepo?: AuthRepository;
   repo?: SubmissionsRepository;
   clock?: () => Date;
   queue?: JudgeQueueEnqueuer;
+  jwtSecret?: string;
   logger?: boolean;
 }
 
@@ -35,7 +40,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     timestamp: (options.clock ?? (() => new Date()))().toISOString(),
   }));
 
-  const repo = options.repo ?? new InMemorySubmissionsRepository();
+  const defaultSubRepo = options.repo ? null : new InMemorySubmissionsRepository();
+  const repo = options.repo ?? defaultSubRepo!;
+  let authRepo = options.authRepo;
+  if (!authRepo) {
+    const inMemAuth = new InMemoryAuthRepository();
+    seedInMemoryDemoAccounts(inMemAuth, defaultSubRepo ?? undefined);
+    authRepo = inMemAuth;
+  }
+
   const clock = options.clock ?? (() => new Date());
   const queue: JudgeQueueEnqueuer = options.queue ?? {
     async enqueueSubmission() {
@@ -43,7 +56,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   };
 
-  registerSubmissionRoutes(app, { repo, clock, queue });
+  registerAuthRoutes(app, { authRepo, clock, jwtSecret: options.jwtSecret });
+  registerSubmissionRoutes(app, { repo, clock, queue, jwtSecret: options.jwtSecret });
 
   return app;
 }
