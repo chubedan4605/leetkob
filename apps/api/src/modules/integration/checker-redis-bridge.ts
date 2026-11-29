@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { Redis } from "ioredis";
 import {
+  CHECKER_QUEUE_KEYS,
   CheckerJobPayloadSchema,
   CheckerResultPayloadSchema,
   QUEUE_KEYS,
@@ -19,6 +20,7 @@ import { VerdictResultConsumer } from "../submissions/verdict-consumer.js";
 export interface CheckerQueueKeysConfig {
   jobsKey: string;
   resultsKey: string;
+  deadKey: string;
 }
 
 export function resolveCheckerQueueKeys(
@@ -27,6 +29,7 @@ export function resolveCheckerQueueKeys(
   return {
     jobsKey: env.CHECKER_JOBS_QUEUE?.trim() || QUEUE_KEYS.CHECKER_JOBS,
     resultsKey: env.CHECKER_RESULTS_QUEUE?.trim() || QUEUE_KEYS.CHECKER_RESULTS,
+    deadKey: env.CHECKER_DEAD_QUEUE?.trim() || CHECKER_QUEUE_KEYS.dead,
   };
 }
 
@@ -34,6 +37,8 @@ export interface CheckerQueueTransport {
   enqueueCheckerJob(rawPayload: string): Promise<void>;
   popCheckerResult(): Promise<string | null>;
   pushCheckerResult(rawPayload: string): Promise<void>;
+  /** Keeps a result the API could not ingest, with the reason, instead of dropping it. */
+  deadLetterCheckerResult(rawPayload: string, error: string): Promise<void>;
 }
 
 export class RedisCheckerQueueTransport implements CheckerQueueTransport {
@@ -57,11 +62,20 @@ export class RedisCheckerQueueTransport implements CheckerQueueTransport {
   async pushCheckerResult(rawPayload: string): Promise<void> {
     await this.redis.lpush(this.keys.resultsKey, rawPayload);
   }
+
+  async deadLetterCheckerResult(rawPayload: string, error: string): Promise<void> {
+    await this.redis.lpush(this.keys.deadKey, deadLetterEntry(rawPayload, error));
+  }
+}
+
+function deadLetterEntry(rawPayload: string, error: string): string {
+  return JSON.stringify({ raw: rawPayload, error, source: "api", at: new Date().toISOString() });
 }
 
 export class InMemoryCheckerQueueTransport implements CheckerQueueTransport {
   public readonly jobs: string[] = [];
   public readonly results: string[] = [];
+  public readonly dead: string[] = [];
 
   async enqueueCheckerJob(rawPayload: string): Promise<void> {
     this.jobs.unshift(rawPayload);
@@ -79,6 +93,10 @@ export class InMemoryCheckerQueueTransport implements CheckerQueueTransport {
 
   async pushCheckerResult(rawPayload: string): Promise<void> {
     this.results.unshift(rawPayload);
+  }
+
+  async deadLetterCheckerResult(rawPayload: string, error: string): Promise<void> {
+    this.dead.unshift(deadLetterEntry(rawPayload, error));
   }
 }
 
@@ -105,6 +123,7 @@ export function parseCheckerResultMessage(raw: string): CheckerResultPayload {
   });
 
   const normalized = {
+    jobId: parsedRaw.jobId ?? parsedRaw.job_id,
     submissionId: parsedRaw.submissionId ?? parsedRaw.submission_id,
     labId: parsedRaw.labId ?? parsedRaw.lab_id,
     model: parsedRaw.model ?? "unknown",
@@ -195,11 +214,24 @@ export class CheckerResultConsumer {
     private readonly randomFn: () => number = Math.random,
   ) {}
 
-  async consumeOne(): Promise<ConsumedCheckerEvent | null> {
+  /**
+   * Returns null when the queue is empty and "dead-lettered" when the popped message did not
+   * match the contract; such a message is moved to the dead list with the error, never dropped.
+   */
+  async consumeOne(): Promise<ConsumedCheckerEvent | "dead-lettered" | null> {
     const raw = await this.checkerTransport.popCheckerResult();
     if (!raw) return null;
 
-    const payload = parseCheckerResultMessage(raw);
+    let payload: CheckerResultPayload;
+    try {
+      payload = parseCheckerResultMessage(raw);
+    } catch (err) {
+      await this.checkerTransport.deadLetterCheckerResult(
+        raw,
+        err instanceof Error ? err.message : String(err),
+      );
+      return "dead-lettered";
+    }
     const submission = await this.repo.findSubmissionById(payload.submissionId);
     if (!submission) {
       return null;
@@ -245,7 +277,7 @@ export class CheckerResultConsumer {
     while (true) {
       const ev = await this.consumeOne();
       if (!ev) break;
-      events.push(ev);
+      if (ev !== "dead-lettered") events.push(ev);
     }
     return events;
   }
