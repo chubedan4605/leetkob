@@ -1,0 +1,7 @@
+.venv
+.env*
+__pycache__
+*.egg-info
+tests
+dev_set
+sample_dataset

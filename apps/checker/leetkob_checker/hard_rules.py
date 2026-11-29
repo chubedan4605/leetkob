@@ -95,12 +95,14 @@ def check_forbidden_constraint(
 
         elif node.type == "using_declaration":
             txt = _node_text(node, source_bytes)
-            if "using namespace std" in txt:
+            if re.search(r"\busing\s+namespace\s+std\s*(?:;|$)", txt):
                 has_using_namespace_std = True
             else:
                 for short_name, namespaces in qualified_forbidden.items():
                     for ns in namespaces:
-                        if f"{ns}::{short_name}" in txt:
+                        if re.search(
+                            rf"\b{re.escape(ns)}\s*::\s*{re.escape(short_name)}\b(?!\w)", txt
+                        ):
                             using_imported_symbols.add(short_name)
                             violating_lines.add(node.start_point[0] + 1)
 
@@ -116,7 +118,7 @@ def check_forbidden_constraint(
                 if hdr in txt:
                     violating_lines.add(node.start_point[0] + 1)
 
-        elif node.type == "preproc_def":
+        elif node.type in ("preproc_def", "preproc_function_def"):
             # Catch macro disguises like `#define MY_SORT std::sort`
             txt = _node_text(node, source_bytes)
             for short_name, namespaces in qualified_forbidden.items():
@@ -133,6 +135,27 @@ def check_forbidden_constraint(
 
     scan_declarations(tree.root_node)
 
+    def is_forbidden_qualified(qualified_name: str) -> bool:
+        """True when `ns::short` names a forbidden symbol, after alias and `ranges` resolution."""
+        ns_part, short_part = qualified_name.rsplit("::", 1)
+        short = short_part.strip()
+        if short not in qualified_forbidden:
+            return False
+        segments = [seg.strip() for seg in ns_part.split("::")]
+        if segments[0] in namespace_aliases:
+            segments = namespace_aliases[segments[0]].split("::") + segments[1:]
+        resolved_ns = "::".join(segments)
+        allowed = qualified_forbidden[short]
+        if resolved_ns in allowed:
+            return True
+        # `std::ranges::f` and (under `using namespace std;`) `ranges::f` stand for `std::f`.
+        if segments[-1] == "ranges":
+            outer = "::".join(segments[:-1])
+            if not outer and has_using_namespace_std:
+                outer = "std"
+            return outer in allowed
+        return False
+
     def scan_usages(node: Node) -> None:
         if node.type == "call_expression":
             fn_node = node.child_by_field_name("function")
@@ -144,11 +167,7 @@ def check_forbidden_constraint(
                     base_fn = base_fn[2:].strip()
 
                 if "::" in base_fn:
-                    ns_part, short_part = base_fn.rsplit("::", 1)
-                    resolved_ns = namespace_aliases.get(ns_part.strip(), ns_part.strip())
-                    if short_part.strip() in qualified_forbidden and (
-                        resolved_ns in qualified_forbidden[short_part.strip()]
-                    ):
+                    if is_forbidden_qualified(base_fn):
                         violating_lines.add(fn_node.start_point[0] + 1)
                 else:
                     # Unqualified call `sort(...)` or `qsort(...)`
@@ -166,13 +185,10 @@ def check_forbidden_constraint(
             q_txt = _node_text(node, source_bytes).split("<", 1)[0].strip()
             if q_txt.startswith("::"):
                 q_txt = q_txt[2:].strip()
-            if "::" in q_txt:
-                ns_part, short_part = q_txt.rsplit("::", 1)
-                resolved_ns = namespace_aliases.get(ns_part.strip(), ns_part.strip())
-                if short_part.strip() in qualified_forbidden and (
-                    resolved_ns in qualified_forbidden[short_part.strip()]
-                ):
-                    violating_lines.add(node.start_point[0] + 1)
+            # A nested qualified_identifier is the tail of its parent, which is checked whole.
+            nested = node.parent is not None and node.parent.type == "qualified_identifier"
+            if "::" in q_txt and not nested and is_forbidden_qualified(q_txt):
+                violating_lines.add(node.start_point[0] + 1)
 
         for child in node.children:
             scan_usages(child)

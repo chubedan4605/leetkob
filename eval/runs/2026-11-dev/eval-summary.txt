@@ -1,0 +1,17 @@
+[MISSED/BAD EVIDENCE] sum-recursive/s02::C1: predicted 'unsure' (evidence count: 0)
+[MISSED/BAD EVIDENCE] sum-recursive/s05::C1: predicted 'unsure' (evidence count: 0)
+=== LeeTKOB Eval Summary ===
+Total pairs      : 52
+False Positives  : 0 (threshold: == 0)
+Recall           : 93.8% (30/32, threshold: >= 90.0%)
+Unsure Rate      : 3.8% (2/52, threshold: <= 20.0%)
+RESULT: PASS
+
+=== Run metadata ===
+PROMPT_VERSION=v1.1.0
+Model: gemini-3.1-flash-lite (google-genai 3.6.1, models.generate_content, structured output)
+Dataset: apps/checker/dev_set (team-authored, 3 problems, 30 solutions, 52 pairs: 32 violation / 20 pass)
+Total model cost: $0.0094 (from run.log)
+Settings: LLM_TIMEOUT_SECONDS=15, LLM_MIN_INTERVAL_SECONDS=4.5 (free tier 15 RPM), LAB_MAX_COST_USD=5
+Unsure breakdown: TIMEOUT 2 (run.log)
+Date: 2026-11-29

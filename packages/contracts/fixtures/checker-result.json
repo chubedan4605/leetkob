@@ -1,0 +1,26 @@
+{
+  "jobId": "5b0c6f0e-3a43-4d6e-8f55-0d1f6c3b7a01",
+  "submissionId": "8f1d2a64-7c1e-4b0a-9a55-2f6e4c9d1b02",
+  "labId": "c3e9a7b2-1d44-4f8e-a6b3-5e0f7d2c8a03",
+  "model": "gemini-2.5-flash",
+  "promptVersion": "pa3-v1",
+  "results": [
+    {
+      "constraintId": "C1",
+      "source": "HARD_RULE",
+      "verdict": "violation",
+      "evidence": [{ "line": 4, "text": "  std::sort(a.begin(), a.end());" }],
+      "reason": "Calls std::sort, which is forbidden."
+    },
+    {
+      "constraintId": "C2",
+      "source": "LLM",
+      "verdict": "unsure",
+      "evidence": [],
+      "reason": "Model is switched off.",
+      "unsureReason": "MODEL_OFF"
+    }
+  ],
+  "checkedAt": "2026-11-29T10:00:00.000Z",
+  "costUsd": 0
+}

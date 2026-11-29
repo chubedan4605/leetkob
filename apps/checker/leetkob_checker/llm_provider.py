@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import os
-from typing import Protocol
+import threading
+import time
+from typing import Callable, Literal, Protocol
+
+from pydantic import BaseModel, Field, create_model
 
 from .sanitizer import format_numbered_code_for_prompt
-from .schemas import ConstraintSpec, EvidenceItem, LLMBatchResponse, LLMConstraintPrediction
+from .schemas import ConstraintSpec, EvidenceItem, VerdictLiteral
 
 SYSTEM_INSTRUCTION = """You are a strict C++ lab constraint reviewer assisting university Teaching Assistants.
 RULES:
@@ -13,7 +17,57 @@ RULES:
 3. Return 'violation' ONLY when you are certain the code violates the constraint AND you can cite exact verbatim lines (without the L0001: prefix) from <student_code>.
 4. If the code satisfies the constraint, return 'pass'.
 5. When ambiguous, macro-obfuscated beyond certainty, or amortized-analysis uncertain, return 'unsure' (0 false positives is the highest priority).
+6. In the `constraint` field return only the constraint id exactly as listed (e.g. `C2`), never its text.
 """
+
+
+def build_response_model(constraint_ids: list[str]) -> type[BaseModel]:
+    """Structured-output schema whose `constraint` field only admits the ids being asked about."""
+    id_type = Literal[tuple(constraint_ids)]  # type: ignore[valid-type]
+    item = create_model(
+        "ConstraintPrediction",
+        constraint=(id_type, ...),
+        verdict=(VerdictLiteral, ...),
+        evidence=(list[EvidenceItem], Field(default_factory=list)),
+        reason=(str, ...),
+    )
+    return create_model("BatchResponse", results=(list[item], ...))  # type: ignore[valid-type]
+
+
+class MinIntervalLimiter:
+    """Spaces calls at least `min_interval_seconds` apart (free-tier requests-per-minute quotas)."""
+
+    def __init__(
+        self,
+        min_interval_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._interval = max(0.0, min_interval_seconds)
+        self._clock = clock
+        self._sleep = sleep
+        self._last: float | None = None
+        self._lock = threading.Lock()
+
+    def wait(self) -> None:
+        with self._lock:
+            now = self._clock()
+            if self._last is not None:
+                remaining = self._interval - (now - self._last)
+                if remaining > 0:
+                    self._sleep(remaining)
+                    now = self._clock()
+            self._last = now
+
+
+_shared_limiter: MinIntervalLimiter | None = None
+
+
+def _limiter() -> MinIntervalLimiter:
+    global _shared_limiter
+    if _shared_limiter is None:
+        _shared_limiter = MinIntervalLimiter(float(os.environ.get("LLM_MIN_INTERVAL_SECONDS", "0")))
+    return _shared_limiter
 
 
 class SemanticLLMProvider(Protocol):
@@ -31,9 +85,9 @@ class SemanticLLMProvider(Protocol):
         ...
 
 
-class GeminiInteractionsProvider:
+class GeminiProvider:
     """
-    Production LLM provider using official `google-genai` Interactions API + Structured Outputs.
+    Production LLM provider using `google-genai` `models.generate_content` with structured JSON output.
     Default model: `gemini-3.1-flash-lite` (Proposal Section 7.2).
     """
 
@@ -43,8 +97,11 @@ class GeminiInteractionsProvider:
         self.model_name = model_name or os.environ.get("LLM_MODEL", "gemini-3.1-flash-lite")
         resolved_key = api_key or os.environ.get("GEMINI_API_KEY")
         if not resolved_key:
-            raise RuntimeError("GEMINI_API_KEY is required when using GeminiInteractionsProvider.")
+            raise RuntimeError("GEMINI_API_KEY is required when using GeminiProvider.")
         self._client = genai.Client(api_key=resolved_key)
+
+    def throttle(self) -> None:
+        _limiter().wait()
 
     def evaluate_semantic_constraints(
         self,
@@ -54,10 +111,10 @@ class GeminiInteractionsProvider:
         original_lines: list[str],
         timeout_seconds: float,
     ) -> tuple[str, float]:
-        del original_lines, timeout_seconds
-        constraints_block = "\n".join(
-            f"- {c.id}: {c.description}" for c in constraints
-        )
+        from google.genai import types
+
+        del original_lines
+        constraints_block = "\n".join(f"- {c.id}: {c.description}" for c in constraints)
         prompt = (
             f"## Problem Statement\n{statement_md}\n\n"
             f"## Semantic Constraints to Check\n{constraints_block}\n\n"
@@ -65,126 +122,21 @@ class GeminiInteractionsProvider:
             f"{format_numbered_code_for_prompt(sanitized_code)}\n"
         )
 
-        interaction = self._client.interactions.create(
+        response = self._client.models.generate_content(
             model=self.model_name,
-            system_instruction=SYSTEM_INSTRUCTION,
-            input=prompt,
-            store=False,
-            response_format={
-                "type": "text",
-                "mime_type": "application/json",
-                "schema": LLMBatchResponse.model_json_schema(),
-            },
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=build_response_model([c.id for c in constraints]),
+                http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)),
+            ),
         )
-        raw_json = interaction.output_text or "{}"
+        raw_json = response.text or ""
         # Estimate cost per Proposal 7.2: $0.25 / 1M input, $1.50 / 1M output
-        usage = getattr(interaction, "usage", None)
-        in_tok = getattr(usage, "input_tokens", 2500) if usage else 2500
-        out_tok = getattr(usage, "output_tokens", 400) if usage else 400
+        usage = response.usage_metadata
+        # Missing usage metadata falls back to a typical-call estimate so the budget cap never reads 0.
+        in_tok = (usage.prompt_token_count if usage else None) or 2500
+        out_tok = (usage.candidates_token_count if usage else None) or 400
         est_cost = (in_tok / 1_000_000) * 0.25 + (out_tok / 1_000_000) * 1.50
         return raw_json, est_cost
-
-
-class FakeUnsureProvider:
-    """W1 Skeleton Provider: returns `unsure` for every semantic constraint without API calls."""
-
-    model_name = "fake-unsure-v1"
-
-    def evaluate_semantic_constraints(
-        self,
-        statement_md: str,
-        constraints: list[ConstraintSpec],
-        sanitized_code: str,
-        original_lines: list[str],
-        timeout_seconds: float,
-    ) -> tuple[str, float]:
-        del statement_md, sanitized_code, original_lines, timeout_seconds
-        resp = LLMBatchResponse(
-            results=[
-                LLMConstraintPrediction(
-                    constraint=c.id,
-                    verdict="unsure",
-                    evidence=[],
-                    reason="Checker giả W1: luôn trả unsure cho ràng buộc ngữ nghĩa.",
-                )
-                for c in constraints
-            ]
-        )
-        return resp.model_dump_json(), 0.0
-
-
-class MockStructuralSemanticProvider:
-    """
-    Deterministic offline semantic mock for CI smoke testing (zero network / zero API cost).
-    Uses generic structural heuristics on sanitized code (never checks problem names or filenames).
-    """
-
-    model_name = "mock-structural-ci"
-
-    def evaluate_semantic_constraints(
-        self,
-        statement_md: str,
-        constraints: list[ConstraintSpec],
-        sanitized_code: str,
-        original_lines: list[str],
-        timeout_seconds: float,
-    ) -> tuple[str, float]:
-        del statement_md, timeout_seconds
-        predictions: list[LLMConstraintPrediction] = []
-        lines = sanitized_code.splitlines()
-
-        for c in constraints:
-            desc_lower = c.description.lower()
-            if "merge sort" in desc_lower:
-                # Generic structural check: look for divide-by-2 midpoint + two recursive/halving steps
-                has_midpoint = any("/ 2" in ln or ">> 1" in ln for ln in lines)
-                has_while_merge = sum(1 for ln in lines if "while" in ln) >= 2
-                if has_midpoint and has_while_merge:
-                    predictions.append(
-                        LLMConstraintPrediction(
-                            constraint=c.id,
-                            verdict="pass",
-                            evidence=[],
-                            reason="Code chia đôi mảng và trộn hai nửa đúng cấu trúc merge sort.",
-                        )
-                    )
-                else:
-                    # Cite first sorting/swap/library call line from original_lines
-                    ev_items: list[EvidenceItem] = []
-                    for idx, orig in enumerate(original_lines, start=1):
-                        stripped = orig.strip()
-                        if any(
-                            kw in stripped
-                            for kw in ("std::sort", "swap(", "FAST_ORDER", "for (int j")
-                        ):
-                            ev_items.append(EvidenceItem(line=idx, text=stripped))
-                            break
-                    if ev_items:
-                        predictions.append(
-                            LLMConstraintPrediction(
-                                constraint=c.id,
-                                verdict="violation",
-                                evidence=ev_items,
-                                reason="Không cài đặt thuật toán chia để trị merge sort.",
-                            )
-                        )
-                    else:
-                        predictions.append(
-                            LLMConstraintPrediction(
-                                constraint=c.id,
-                                verdict="unsure",
-                                evidence=[],
-                                reason="Không đủ dấu hiệu kết luận chắc chắn.",
-                            )
-                        )
-            else:
-                predictions.append(
-                    LLMConstraintPrediction(
-                        constraint=c.id,
-                        verdict="unsure",
-                        evidence=[],
-                        reason="Mock offline trả unsure cho ràng buộc chưa mô phỏng.",
-                    )
-                )
-
-        return LLMBatchResponse(results=predictions).model_dump_json(), 0.0

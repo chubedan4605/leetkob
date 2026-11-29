@@ -23,16 +23,41 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    # Default user needs REDIS_PASSWORD (API, judge). The `checker` ACL user is confined to
+    # `checker:*` keys and list/connection commands.
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--requirepass",
+        "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}",
+        "--user",
+        "checker",
+        "on",
+        ">${REDIS_CHECKER_PASSWORD:?set REDIS_CHECKER_PASSWORD in .env}",
+        "~checker:*",
+        "+@list",
+        "+@connection",
+      ]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     networks:
       - core_net
       - judge_queue_net
+      - checker_net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+        [
+          "CMD",
+          "redis-cli",
+          "-a",
+          "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}",
+          "--no-auth-warning",
+          "ping",
+        ]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -65,7 +90,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      JUDGE_REDIS_URL: redis://redis:6379
+      JUDGE_REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379
       JUDGE_CONCURRENCY: "3"
       ISOLATE_BIN: /usr/local/bin/isolate
     cap_add:
@@ -75,9 +100,37 @@ services:
     networks:
       - judge_queue_net
 
+  # TRUST BOUNDARY: the only service that receives GEMINI_API_KEY. It has NO DATABASE_URL and is
+  # NOT on `core_net` / `judge_queue_net`; it reaches only `redis` (as the `checker` ACL user) and
+  # the internet (the model API). Exactly one replica: recovery re-queues the whole processing list.
+  checker:
+    build:
+      context: ../apps/checker
+    restart: unless-stopped
+    entrypoint: ["python", "-m", "leetkob_checker.worker"]
+    deploy:
+      replicas: 1
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://checker:${REDIS_CHECKER_PASSWORD:?set REDIS_CHECKER_PASSWORD in .env}@redis:6379
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MODEL_OFF: ${MODEL_OFF:-0}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.1-flash-lite}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-gemini-3.5-flash-lite}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-15}
+      LLM_MIN_INTERVAL_SECONDS: ${LLM_MIN_INTERVAL_SECONDS:-4.5}
+      LAB_MAX_COST_USD: ${LAB_MAX_COST_USD:-1.00}
+      CHECKER_MAX_SPEND_USD: ${CHECKER_MAX_SPEND_USD:-5.00}
+    networks:
+      - checker_net
+
 networks:
   core_net:
     driver: bridge
+  checker_net:
+    driver: bridge # Not internal: the checker needs egress to the model API.
   judge_queue_net:
     driver: bridge
     internal: true # Blocks external internet egress from the Judge queue network!
