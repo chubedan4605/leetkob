@@ -130,7 +130,7 @@ export function parseCheckerResultMessage(raw: string): CheckerResultPayload {
     promptVersion: parsedRaw.promptVersion ?? parsedRaw.prompt_version ?? "v1",
     results: normalizedItems,
     checkedAt: parsedRaw.checkedAt ?? parsedRaw.checked_at ?? new Date().toISOString(),
-    costUsd: parsedRaw.costUsd ?? parsedRaw.cost_usd ?? parsedRaw.estimatedCostUsd,
+    costUsd: parsedRaw.costUsd ?? parsedRaw.cost_usd ?? parsedRaw.estimatedCostUsd ?? 0,
     inputTokens: parsedRaw.inputTokens ?? parsedRaw.input_tokens,
     outputTokens: parsedRaw.outputTokens ?? parsedRaw.output_tokens,
     latencyMs: parsedRaw.latencyMs ?? parsedRaw.latency_ms,

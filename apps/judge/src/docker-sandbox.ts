@@ -113,6 +113,7 @@ export interface DockerRunOutcome {
   stderr: string;
   expectedOutput: string;
   elapsedMs: number;
+  cpuTimeLimitSeconds?: number;
 }
 
 /**
@@ -130,8 +131,13 @@ export function classifyDockerRunOutcome(
   if (outcome.outputLimitExceeded) {
     return "RE"; // FAQ-05: Output > 1 MB -> RE (OLE)
   }
-  // 152 = 128 + 24 (SIGXCPU from `ulimit -t`)
-  if (outcome.exitCode === 152) {
+  // 152 = 128 + 24 (SIGXCPU from `ulimit -S -t`), or 137 (SIGKILL from hard `ulimit -H -t`)
+  if (
+    outcome.exitCode === 152 ||
+    (outcome.exitCode === 137 &&
+      outcome.cpuTimeLimitSeconds !== undefined &&
+      outcome.elapsedMs >= outcome.cpuTimeLimitSeconds * 900)
+  ) {
     return "TLE";
   }
   // 153 = 128 + 25 (SIGXFSZ from `ulimit -f`) or any non-zero exit/signal
@@ -356,6 +362,7 @@ export class DockerSandboxExecutor implements SandboxExecutor {
         stderr: runRes.stderr,
         expectedOutput: input.expectedOutput,
         elapsedMs,
+        cpuTimeLimitSeconds: input.cpuTimeLimitSeconds,
       });
 
       return {
