@@ -19,6 +19,7 @@
     "test": "pnpm --filter @leetkob/contracts build && pnpm -r test",
     "test:contract": "pnpm --filter @leetkob/contracts build && pnpm --filter @leetkob/api test:contract",
     "test:sandbox": "pnpm --filter @leetkob/contracts build && pnpm --filter @leetkob/judge test",
+    "test:sandbox:live": "pnpm --filter @leetkob/contracts build && pnpm --filter @leetkob/judge test:attacks",
     "eval:sample": "node scripts/eval.mjs --dataset apps/checker/sample_dataset --predictions apps/checker/sample_dataset/sample_predictions.jsonl",
     "db:generate": "pnpm --filter @leetkob/api db:generate",
     "db:migrate": "pnpm --filter @leetkob/api db:migrate"
