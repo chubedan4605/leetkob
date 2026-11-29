@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { Redis } from "ioredis";
 import type { JudgeJobPayload, JudgeResultPayload, JudgeTestCaseVerdict } from "@leetkob/contracts";
 import { DockerSandboxExecutor } from "./docker-sandbox.js";
@@ -93,4 +94,8 @@ export async function startStandaloneJudgeWorker(
     "[leetkob-judge] Standalone worker started (zero secrets verified). Listening on Redis queue...",
   );
   await runner.runLoop({ blockTimeoutSeconds: 2 });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  void startStandaloneJudgeWorker();
 }

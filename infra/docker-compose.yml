@@ -20,7 +20,8 @@ services:
 
   # SECURITY HARDENING (PA#3 TV3 & PA#4 Red-Team Defense):
   # - Password authentication required (`--requirepass`)
-  # - Port 6379 is NEVER published to the host/public Internet
+  # - Bound ONLY to host loopback `127.0.0.1:6379` (NEVER exposed to 0.0.0.0/public Internet)
+  #   so the host-level standalone Judge worker can consume jobs without mounting docker.sock.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -34,6 +35,8 @@ services:
         "--requirepass",
         "${REDIS_PASSWORD:-leetkob_redis_change_me}",
       ]
+    ports:
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     networks:
@@ -70,9 +73,12 @@ services:
     networks:
       - core_net
 
-  # TRUST BOUNDARY: Judge worker has NO access to `core_net` (Postgres), NO internet egress
-  # (`judge_queue_net` is `internal: true`), NO GEMINI_API_KEY, NO host mounts, NO docker.sock!
+  # TRUST BOUNDARY: Optional isolate-in-container judge profile.
+  # On EC2, the standalone `apps/judge` worker runs on the host via `systemd` using
+  # Kan's hardened `DockerSandboxExecutor` (`leetkob-sandbox-cpp:latest`, `--network none`,
+  # zero secrets, zero host mounts, zero docker.sock inside sandbox).
   judge:
+    profiles: ["isolate-container"]
     build:
       context: ..
       dockerfile: apps/judge/Dockerfile
