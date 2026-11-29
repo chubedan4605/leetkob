@@ -189,7 +189,12 @@ def main() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     config = WorkerConfig.from_env()
-    client = redis_lib.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    client = redis_lib.Redis.from_url(
+        os.environ["REDIS_URL"],
+        decode_responses=True,
+        socket_connect_timeout=5,
+        socket_timeout=15,
+    )
     state = WorkerState()
 
     def provider_factory() -> SemanticLLMProvider:
