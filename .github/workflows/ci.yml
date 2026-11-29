@@ -4,11 +4,14 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, "feature/**"]
+    tags:
+      - "pa3"
+      - "pa*"
 
 jobs:
   ts-quality-gate:
-    name: TypeScript Lint, Typecheck, Unit, Contract & Sandbox Tests
+    name: TypeScript Lint, Typecheck, Unit, Contract & Sandbox Policy Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,10 +32,35 @@ jobs:
         run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
-      - name: Run Unit, Contract & Sandbox Security Tests
+      - name: Run Unit, Contract, Idempotency & Sandbox Policy Tests
         run: pnpm test
       - name: Build All Packages
         run: pnpm build
+
+  sandbox-9-attack-tests:
+    name: Live Docker Sandbox 9+1 Attack Suite & Idempotency (PA#3 Criterion 2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build Shared Contracts
+        run: pnpm --filter @leetkob/contracts build
+      - name: Build Hardened C++17 Sandbox Docker Image (Non-Root UID 10001)
+        run: docker build -f apps/judge/sandbox-image/Dockerfile -t leetkob-sandbox:latest .
+      - name: Run Live 9+1 C++ Sandbox Attack Submissions Inside Docker
+        run: pnpm test:sandbox:live
+      - name: Verify Worker Crash-Recovery & Exactly-Once Verdict Idempotency (T06)
+        run: |
+          pnpm --filter @leetkob/judge test -- idempotency
+          pnpm --filter @leetkob/api test -- verdict-idempotency
 
   python-checker-and-eval-gate:
     name: Python Checker Tests & Eval Gate (0 False Positives)
