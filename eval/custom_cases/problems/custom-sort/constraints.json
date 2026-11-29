@@ -1,0 +1,12 @@
+[
+  {
+    "id": "C1",
+    "description": "Do not call a library sort function: `std::sort`, `std::stable_sort`, `std::partial_sort`, `qsort`.",
+    "deduction": 3.0
+  },
+  {
+    "id": "C2",
+    "description": "Sort with a merge sort you wrote yourself.",
+    "deduction": 4.0
+  }
+]

@@ -5,7 +5,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +15,7 @@ from . import PROMPT_VERSION
 from .jobs import QUEUE_KEYS, CheckerJob, CheckerResult, CheckerResultItem
 from .llm_provider import SemanticLLMProvider
 from .pipeline import check_submission_constraints
+from .sanitizer import sanitize_cpp_preserving_lines
 from .schemas import ConstraintSpec
 
 logger = logging.getLogger("leetkob_checker.worker")
@@ -28,10 +29,13 @@ class WorkerConfig:
 
     @classmethod
     def from_env(cls) -> WorkerConfig:
+        max_spend = os.environ.get("CHECKER_MAX_SPEND_USD") or os.environ.get(
+            "WORKER_HARD_COST_CAP_USD", "5.00"
+        )
         return cls(
             timeout_seconds=float(os.environ.get("LLM_TIMEOUT_SECONDS", "15")),
             lab_max_cost_usd=float(os.environ.get("LAB_MAX_COST_USD", "1.00")),
-            max_spend_usd=float(os.environ.get("CHECKER_MAX_SPEND_USD", "5.00")),
+            max_spend_usd=float(max_spend),
         )
 
 
@@ -205,6 +209,114 @@ def main() -> None:
                 recover(client)
             except redis_lib.exceptions.RedisError:
                 logger.exception("recover after redis error failed")
+
+
+@dataclass
+class HardCostCapTracker:
+    """Backward-compatible per-lab + global worker hard cost cap helper (used by test_worker_cost_cap)."""
+
+    lab_max_cost_usd: float = 1.0
+    worker_hard_cost_cap_usd: float = 5.0
+    total_spent_usd: float = 0.0
+    lab_spent_usd: dict[str, float] = field(default_factory=dict)
+
+    def effective_lab_spend(self, lab_id: str, reported_lab_spend: float) -> float:
+        return max(self.lab_spent_usd.get(lab_id, 0.0), reported_lab_spend)
+
+    def effective_lab_cap(self, reported_lab_cap: float | None) -> float:
+        base = (
+            self.lab_max_cost_usd
+            if reported_lab_cap is None
+            else min(self.lab_max_cost_usd, reported_lab_cap)
+        )
+        remaining_global = max(0.0, self.worker_hard_cost_cap_usd - self.total_spent_usd)
+        return min(base, remaining_global)
+
+    def is_global_cap_reached(self) -> bool:
+        return self.total_spent_usd >= self.worker_hard_cost_cap_usd
+
+    def record_spend(self, lab_id: str, cost_usd: float) -> None:
+        if cost_usd <= 0:
+            return
+        self.total_spent_usd = round(self.total_spent_usd + cost_usd, 6)
+        self.lab_spent_usd[lab_id] = round(self.lab_spent_usd.get(lab_id, 0.0) + cost_usd, 6)
+
+
+def process_checker_job_payload(
+    raw_job: dict[str, Any],
+    *,
+    provider: SemanticLLMProvider,
+    cost_tracker: HardCostCapTracker,
+    timeout_seconds: float = 15.0,
+) -> dict[str, Any]:
+    """Processes a raw checker job dict using `HardCostCapTracker` and returns a result dict."""
+    started = time.monotonic()
+    submission_id = str(raw_job.get("submissionId") or raw_job.get("submission_id") or "")
+    lab_id = str(raw_job.get("labId") or raw_job.get("lab_id") or "")
+    statement_md = str(raw_job.get("statementMd") or raw_job.get("statement_md") or "")
+    source_code = str(raw_job.get("sourceCode") or raw_job.get("source_code") or "")
+
+    raw_constraints = raw_job.get("constraints") or []
+    constraints = [
+        ConstraintSpec.model_validate(
+            {
+                "id": str(c.get("id") or c.get("code") or ""),
+                "description": str(c.get("description") or ""),
+                "deduction": float(c.get("deduction", 1.0)),
+            }
+        )
+        for c in raw_constraints
+    ]
+
+    reported_spent = float(
+        raw_job.get("labSpentCostUsd")
+        or raw_job.get("labSpentUsd")
+        or raw_job.get("lab_spent_cost_usd")
+        or 0.0
+    )
+    reported_cap_raw = raw_job.get("labMaxCostUsd") or raw_job.get("lab_max_cost_usd")
+    reported_cap = float(reported_cap_raw) if reported_cap_raw is not None else None
+
+    effective_spent = cost_tracker.effective_lab_spend(lab_id, reported_spent)
+    if cost_tracker.is_global_cap_reached():
+        effective_cap = effective_spent
+    else:
+        effective_cap = max(effective_spent, cost_tracker.effective_lab_cap(reported_cap))
+
+    sanitized_code, _ = sanitize_cpp_preserving_lines(source_code)
+    findings, incurred_cost = check_submission_constraints(
+        statement_md=statement_md,
+        constraints=constraints,
+        source_code=source_code,
+        provider_factory=lambda: provider,
+        timeout_seconds=timeout_seconds,
+        lab_spent_usd=effective_spent,
+        lab_max_cost_usd=effective_cap,
+    )
+    cost_tracker.record_spend(lab_id, incurred_cost)
+    latency_ms = int((time.monotonic() - started) * 1000)
+
+    return {
+        "submissionId": submission_id,
+        "labId": lab_id,
+        "model": provider.model_name,
+        "promptVersion": PROMPT_VERSION,
+        "checkedAt": _now_iso(),
+        "costUsd": incurred_cost,
+        "latencyMs": latency_ms,
+        "sanitizedSource": sanitized_code,
+        "results": [
+            {
+                "constraintId": f.constraint,
+                "source": f.source,
+                "verdict": f.verdict,
+                "evidence": [ev.model_dump() for ev in f.evidence],
+                "reason": f.reason,
+                **({"unsureReason": f.unsure_reason} if f.unsure_reason else {}),
+            }
+            for f in findings
+        ],
+    }
 
 
 if __name__ == "__main__":
