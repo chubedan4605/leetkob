@@ -1,7 +1,7 @@
 # AI-LOG — LeeTKOB Implementation Repository
 
 One entry per task where an assistant did part of the work.
-Letters: **A** = Lê Tấn Hiệp (23120255), **B** = Tống Dương Thái Hoà (23120262), **C** = Nguyễn Phúc Hoàng (23120264).
+Letters: **A** = Nguyễn Lê Quang Kan (23120289), **B** = Lâm Nhật Phong (23120321), **C** = Lê Thanh Phong (23120322).
 
 ## 2026-11-27 — Khởi tạo base monorepo, kiến trúc 2 ngôn ngữ (TS + Python) và Quality Gate
 
@@ -29,6 +29,15 @@ Kept: tách riêng API đẩy job sang Redis Queue (`LMOVE` / `BRPOPLPUSH` sang 
 Changed: phát hiện lỗi kỹ thuật của bản thiết kế đầu dùng `docker cp` vào container có `--tmpfs /tmp` (Docker tmpfs khi start sẽ che mất file copy ở overlay layer) -> đổi sang truyền mã nguồn và POSIX `tar` qua `stdin` của `docker run -i` không cần mount host `-v`; bỏ cờ `--rm` trên container chạy bài để kịp kiểm tra `docker inspect --format={{.State.OOMKilled}}` phân biệt chính xác `MLE` với `TLE` rồi dọn trong khối `finally`; bổ sung `.gitattributes` + `sed -i 's/\r$//'` tránh lỗi CRLF trên Linux CI cho script `.sh`.
 Rejected: chạy `g++` trên host ngoài sandbox; truyền trực tiếp `GEMINI_API_KEY` hay kết nối DB vào tiến trình `apps/judge` (vi phạm ranh giới bảo mật Chuẩn 9); chạy Prettier format đè lên thư mục `.agents/skills/` bên thứ ba (thêm `.prettierignore`).
 By hand: rà soát đủ 9+1 tiêu chí trên tab `Sandbox_9_Chuan` và Rubric Tiêu chí 2 (20đ), kiểm tra lịch sử commit tách bạch từng task trên nhánh `feature/kan-task`.
+
+## 2026-11-29 — Hoàn thiện phần việc PA#3 của Phong: Auth/RBAC, TA Lab Creation, Redis Checker Bridge, Review Queue, Custom Eval & Hardened Compose
+
+Tool: Antigravity (Gemini 4).
+Asked for: lập kế hoạch và triển khai tách bạch từng commit cho các task T02 (JWT Auth + Class RBAC + Seed 5 test accounts), T03 (API & UI TA tạo Lab + Test Cases + Constraints), T04 + cầu nối Redis Checker (Prisma repository, đẩy `checker:jobs` khi Judge `AC`, đọc `checker:results` ghi `CheckRun` + `Finding`, ẩn verdict trước Publish cho SV), T10 (API quyết định TA theo FAQ-09 + UI Review Queue 4 nhóm + bảng tổng hợp + chặn Publish), T11 (6 custom eval cases gồm trap & injection), và T18 (Dockerfiles + hardening `infra/docker-compose.yml` theo yêu cầu TV3).
+Kept: Auth dùng `node:crypto` thuần (`scryptSync` + JWT `HS256`, 0 dependency mới); seed chỉ tạo 2 lớp và 5 tài khoản giả định không tạo sẵn lab `sort-merge`; thêm cột `inputText`/`outputText` vào `TestCase` để loại bỏ phụ thuộc MinIO ở PA#3; tách biệt `checker_net` (có Internet cho Gemini) với `judge_queue_net` (`internal: true`, không Internet); bật `--requirepass` và đóng cổng `6379` Redis ra ngoài host; viết `HardCostCapTracker` giới hạn trần chi phí cứng cả theo lab lẫn toàn worker Python bằng RESP client thuần (0 thư viện mới); bộ 6 custom cases tách riêng ở `eval/custom_cases/` đạt 0 false positive khi chạy `MODEL_OFF=1`.
+Changed: phát hiện ban đầu `apps/web/src/lib/api.ts` lỗi TS2339 với `import.meta.env` do thiếu `vite-env.d.ts` -> bổ sung `apps/web/src/vite-env.d.ts`; phát hiện bản gốc `AI-LOG.md` ghi nhầm tên 3 bạn Product Owners thay vì 3 thành viên nhóm -> cập nhật đúng MSSV & họ tên nhóm; phát hiện `apps/checker/requirements.txt` không có gói `redis` -> đổi sang cài client RESP2 tối giản bằng `socket` chuẩn của Python thay vì tự ý thêm thư viện vi phạm Mức 2 `AGENTS.md`; chuẩn hóa bộ đọc `checker:results` chấp nhận cả `camelCase` lẫn `snake_case` và cho cấu hình tên queue qua biến môi trường để khớp linh hoạt với worker của TV3.
+Rejected: seed sẵn lab `sort-merge` trong `prisma/seed.ts` (vi phạm Tiêu chí 1 khiến mất điểm xuống khung 8–12đ); thêm nút "Duyệt tất cả" cho nhóm LLM violations (vi phạm quy tắc chống duyệt mù trong `AGENTS.md`); mở cổng `6379:6379` Redis ra ngoài host hoặc trả trường `findings`/`deduction` trong API sinh viên trước khi Publish (vi phạm Syllabus Rule 40đ và dễ bị tấn công ở PA#4).
+By hand: đối chiếu toàn bộ luồng với Rubric PA#3 Tiêu chí 1, 5, 6, 7, 8, xác nhận các thay đổi Mức 2 (`schema.prisma`, `packages/contracts`, `infra/docker-compose.yml`) và thống nhất tích hợp với TV2/TV3.
 
 ---
 
