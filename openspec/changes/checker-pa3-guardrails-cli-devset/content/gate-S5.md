@@ -1,0 +1,1 @@
+Gate S5: ticks 6.1-6.4; test_worker 8 passed (RED = ImportError on base); compose config ok; live NOAUTH/NOPERM verified by agent; main-session fix: removed in-repo default Redis passwords from compose (now required via :?), config fails without env (verified)
