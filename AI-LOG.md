@@ -1,7 +1,7 @@
 # AI-LOG — LeeTKOB Implementation Repository
 
 One entry per task where an assistant did part of the work.
-Letters: **A** = Nguyễn Lê Quang Kan (23120289), **B** = Lâm Nhật Phong (23120321), **C** = Lê Thanh Phong (23120322).
+Letters: **A** = Nguyễn Lê Quang Kan (23120279), **B** = Lâm Nhật Phong (23120321), **C** = Lê Thanh Phong (23120322).
 
 ## 2026-11-27 — Khởi tạo base monorepo, kiến trúc 2 ngôn ngữ (TS + Python) và Quality Gate
 

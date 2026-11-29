@@ -2,7 +2,7 @@
 
 **Nhóm thực hiện:**
 
-- Nguyễn Lê Quang Kan (`23120289`) — R2: Queue, Judge Sandbox 9 chuẩn, CI & Integration
+- Nguyễn Lê Quang Kan (`23120279`) — R2: Queue, Judge Sandbox 9 chuẩn, CI & Integration
 - Lâm Nhật Phong (`23120321`) — R1: Auth/RBAC, Lab/Submission/Review Queue API & UI, Deploy Hardening, Custom Eval
 - Lê Thanh Phong (`23120322`) — R3: Constraint Checker (`tree-sitter-cpp` + Gemini), Guardrails, CLI, Worker & Dev-set Eval
 
@@ -10,7 +10,7 @@
 
 ## 1. Deployment URL
 
-- **Live URL:** `<CẦN ĐIỀN: URL deployment đang chạy online (VD: http://<ip-hoac-domain>)>`
+- **Live URL:** https://13-239-27-168.sslip.io/
 - **Thời gian duy trì:** Chạy liên tục từ hạn nộp PA#3 cho đến khi có điểm PA#4.
 
 ---
@@ -36,7 +36,7 @@ Toàn bộ tài khoản được seed bởi [`apps/api/prisma/seed.ts`](apps/api
 ## 3. CI Run (Tag `pa3` — Bao gồm toàn bộ 9+1 Sandbox Attack Tests)
 
 - **Workflow:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — gồm 3 job: `ts-quality-gate`, `sandbox-9-attack-tests` (chạy 9+1 file C++ tấn công thật trong Docker sandbox không root, không mạng, không mount host/socket + kiểm tra idempotency) và `python-checker-and-eval-gate`.
-- **CI Run của tag `pa3`:** `<CẦN ĐIỀN: dán link https://github.com/chubedan4605/leetkob/actions/runs/<run-id> sau khi push tag pa3>`
+- **CI Run của tag `pa3` (xanh toàn bộ 3 job, gồm 9+1 sandbox attack tests):** https://github.com/chubedan4605/leetkob/actions/runs/46270696040
 - **Trang theo dõi CI của tag `pa3`:** https://github.com/chubedan4605/leetkob/actions/workflows/ci.yml?query=branch%3Apa3
 
 ---
@@ -89,4 +89,4 @@ Toàn bộ tài khoản được seed bởi [`apps/api/prisma/seed.ts`](apps/api
 
 ## 6. Screen Recording Video (≤ 5 phút)
 
-- **Video Link:** `<CẦN ĐIỀN: Link Google Drive / YouTube (Unlisted) quay luồng Tiêu chí 1 trên deployment thật, ≤ 5 phút>`
+- **Video Link:** https://youtu.be/n57R06vOYPs
