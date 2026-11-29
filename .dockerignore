@@ -1,0 +1,30 @@
+# Dependencies (never copy host node_modules or Python venvs into Linux Docker builds)
+node_modules
+**/node_modules
+.venv
+**/.venv
+__pycache__
+**/__pycache__
+.pytest_cache
+**/.pytest_cache
+
+# Build artifacts & caches
+dist
+**/dist
+.turbo
+.vite
+coverage
+*.tsbuildinfo
+
+# VCS & local tooling
+.git
+.gitignore
+.agents
+skills-lock.json
+*.log
+
+# Local secrets (injected at runtime via docker-compose --env-file, never baked into images)
+.env
+.env.*
+!.env.example
+*.pem
