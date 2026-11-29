@@ -4,17 +4,14 @@ import { z } from "zod";
 import {
   CreateSubmissionBodySchema,
   SANDBOX_DEFAULTS,
+  type JudgeJobPayload,
   type SubmissionResponse,
 } from "@leetkob/contracts";
 import { ProblemError } from "../../common/problem-error.js";
 import type { AuthPrincipal, SubmissionsRepository } from "./submissions.repository.js";
 
 export interface JudgeQueueEnqueuer {
-  enqueueSubmission(payload: {
-    submissionId: string;
-    labId: string;
-    sourceCode: string;
-  }): Promise<void>;
+  enqueueSubmission(payload: JudgeJobPayload): Promise<void>;
 }
 
 const LabIdParamsSchema = z.object({
@@ -188,9 +185,13 @@ export function registerSubmissionRoutes(
     });
 
     await deps.queue.enqueueSubmission({
+      jobId: crypto.randomUUID(),
       submissionId: created.id,
       labId: created.labId,
       sourceCode: created.sourceCode,
+      cpuTimeLimitSeconds: lab.cpuTimeLimitSeconds,
+      memoryLimitMb: lab.memoryLimitMb,
+      testCases: lab.testCases ?? [],
     });
 
     const responsePayload: SubmissionResponse = {

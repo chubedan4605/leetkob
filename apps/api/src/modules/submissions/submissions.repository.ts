@@ -6,6 +6,14 @@ export interface AuthPrincipal {
   role: UserRole;
 }
 
+export interface LabTestCaseRecord {
+  testCaseId: string;
+  orderIndex: number;
+  input: string;
+  expectedOutput: string;
+  isSample: boolean;
+}
+
 export interface LabRecord {
   id: string;
   classId: string;
@@ -15,6 +23,7 @@ export interface LabRecord {
   publishedAt: Date | null;
   cpuTimeLimitSeconds: number;
   memoryLimitMb: number;
+  testCases?: LabTestCaseRecord[];
 }
 
 export interface SubmissionRecord {
