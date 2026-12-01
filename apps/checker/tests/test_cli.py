@@ -96,3 +96,39 @@ def test_cli_stops_calling_the_model_once_lab_budget_is_spent(
 
     assert len(calls) == 2
     assert _stderr_count(capsys.readouterr().err, "COST_BUDGET_EXCEEDED") > 0
+
+
+def _model_calls(stderr: str) -> int:
+    match = re.search(r"\[leetkob-checker\] Model calls: (\d+)", stderr)
+    assert match, stderr
+    return int(match.group(1))
+
+
+def test_cli_prints_model_calls_equal_to_provider_calls_including_schema_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("MODEL_OFF", raising=False)
+    monkeypatch.setenv("LAB_MAX_COST_USD", "1000")
+    calls: list[int] = []
+
+    class InvalidSchemaProvider:
+        model_name = "fake"
+
+        def evaluate_semantic_constraints(self, **_kwargs) -> tuple[str, float]:
+            calls.append(1)
+            return "not json", 0.0
+
+    run_dataset_cli(DEV_SET, tmp_path / "pred.jsonl", provider_factory=InvalidSchemaProvider)
+
+    assert len(calls) > 0
+    assert _model_calls(capsys.readouterr().err) == len(calls)
+
+
+def test_cli_model_calls_is_zero_with_model_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("MODEL_OFF", "1")
+
+    run_dataset_cli(DEV_SET, tmp_path / "pred.jsonl", provider_factory=_factory_never_called)
+
+    assert _model_calls(capsys.readouterr().err) == 0

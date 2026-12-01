@@ -14,6 +14,21 @@ from .pipeline import check_submission_constraints
 from .schemas import ConstraintSpec, EvalPredictionRow
 
 
+class _CountingProvider:
+    """Delegates to the real provider and counts every attempted model call (retries included)."""
+
+    def __init__(self, inner: SemanticLLMProvider, counter: list[int]) -> None:
+        self._inner = inner
+        self._counter = counter
+
+    def evaluate_semantic_constraints(self, **kwargs):
+        self._counter.append(1)
+        return self._inner.evaluate_semantic_constraints(**kwargs)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
 def run_dataset_cli(
     dataset_dir: Path,
     output_path: Path,
@@ -22,12 +37,17 @@ def run_dataset_cli(
     """
     Reads ONLY `problems/<prob>/statement.md`, `problems/<prob>/constraints.json`,
     and `solutions/<prob>/<sol>.cpp` and writes JSONL in the `eval.mjs` format.
-    Total cost and a count per unsure reason go to stderr.
+    Total cost, model call count and a count per unsure reason go to stderr.
     """
     problems_root = dataset_dir / "problems"
     solutions_root = dataset_dir / "solutions"
     timeout_seconds = float(os.environ.get("LLM_TIMEOUT_SECONDS", "15"))
     lab_max_cost_usd = float(os.environ.get("LAB_MAX_COST_USD", "1.0"))
+
+    model_calls: list[int] = []
+
+    def counting_factory() -> SemanticLLMProvider:
+        return _CountingProvider(provider_factory(), model_calls)  # type: ignore[return-value]
 
     rows: list[str] = []
     unsure_reasons: Counter[str] = Counter()
@@ -49,7 +69,7 @@ def run_dataset_cli(
                 statement_md=statement_md,
                 constraints=constraints,
                 source_code=source_code,
-                provider_factory=provider_factory,
+                provider_factory=counting_factory,
                 timeout_seconds=timeout_seconds,
                 lab_spent_usd=spent_usd,
                 lab_max_cost_usd=lab_max_cost_usd,
@@ -70,6 +90,7 @@ def run_dataset_cli(
     output_path.write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
 
     print(f"[leetkob-checker] Total model cost: ${spent_usd:.4f}", file=sys.stderr)
+    print(f"[leetkob-checker] Model calls: {len(model_calls)}", file=sys.stderr)
     for reason, count in sorted(unsure_reasons.items()):
         print(f"[leetkob-checker] unsure {reason}: {count}", file=sys.stderr)
     return len(rows)

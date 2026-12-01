@@ -82,9 +82,16 @@ jobs:
           pnpm --filter @leetkob/judge test -- idempotency
           pnpm --filter @leetkob/api test -- verdict-idempotency
 
-  python-checker-and-eval-gate:
-    name: Python Checker Tests & Eval Gate (0 False Positives)
+  eval-gate:
+    name: Eval gate (real model)
     runs-on: ubuntu-latest
+    # One eval at a time across the repository: runs share the model rate limit.
+    concurrency:
+      group: eval-gate
+      cancel-in-progress: false
+    env:
+      LLM_MIN_INTERVAL_SECONDS: "4.5"
+      LLM_TIMEOUT_SECONDS: "15"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -102,28 +109,67 @@ jobs:
           apps/checker/.venv/bin/pip install -e apps/checker
       - name: Run Checker Unit Tests (Offline — No Real LLM Calls)
         run: apps/checker/.venv/bin/python -m pytest apps/checker/tests -v
+      - name: Verify Dev Set (Solutions Compile, Tests Pass, Labels Complete)
+        run: bash scripts/check-dev-set.sh
+      - name: Verify Own Cases (Solutions Compile, Tests Pass, Labels Complete)
+        run: bash scripts/check-dev-set.sh eval/custom_cases
       - name: Run Checker on Dev Set (MODEL_OFF — Hard Rules + Guardrails Only)
         env:
           MODEL_OFF: "1"
         run: |
+          mkdir -p out
           apps/checker/.venv/bin/leetkob-check \
             --dataset apps/checker/dev_set \
-            --output /tmp/pred.jsonl
+            --output out/dev-model-off.jsonl
       - name: Enforce Eval Gate on MODEL_OFF Run (0 Wrongful Deductions)
         run: |
           node scripts/eval.mjs \
             --dataset apps/checker/dev_set \
-            --predictions /tmp/pred.jsonl \
+            --predictions out/dev-model-off.jsonl \
             --gate wrongful
-      - name: Re-score Committed Real-Model Run (0 Wrongful Deductions)
+      - name: Require Model Key (GEMINI_API_KEY)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::The eval gate needs the repository secret GEMINI_API_KEY and it is empty."
+            echo "Pull requests from forks receive no secrets. A team member must push the branch to chubedan4605/leetkob and open the pull request from there."
+            exit 1
+          fi
+      - name: Run Checker on Dev Set (Real Model)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -o pipefail
+          apps/checker/.venv/bin/leetkob-check \
+            --dataset apps/checker/dev_set \
+            --output out/dev.jsonl 2>&1 | tee out/dev-checker.log
+      - name: Run Checker on Own Cases (Real Model)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -o pipefail
+          apps/checker/.venv/bin/leetkob-check \
+            --dataset eval/custom_cases \
+            --output out/custom.jsonl 2>&1 | tee out/custom-checker.log
+      - name: Eval Gate on Dev Set (All Thresholds)
+        run: |
+          set -o pipefail
           node scripts/eval.mjs \
             --dataset apps/checker/dev_set \
-            --predictions eval/runs/2026-11-dev/predictions.jsonl \
-            --gate wrongful
-      - name: Check Committed Run Matches PROMPT_VERSION
-        run: node scripts/check-eval-run.mjs
-      - name: Verify Dev Set (Solutions Compile, Tests Pass, Labels Complete)
-        run: bash scripts/check-dev-set.sh
+            --predictions out/dev.jsonl 2>&1 | tee out/dev-eval.txt
+      - name: Eval Gate on Own Cases (All Thresholds)
+        run: |
+          set -o pipefail
+          node scripts/eval.mjs \
+            --dataset eval/custom_cases \
+            --predictions out/custom.jsonl 2>&1 | tee out/custom-eval.txt
       - name: Build Checker Image
         run: docker build apps/checker
+      - name: Upload Eval Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-gate-${{ github.run_id }}
+          path: out/
+          if-no-files-found: warn
