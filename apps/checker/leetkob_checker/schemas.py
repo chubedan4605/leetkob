@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 VerdictLiteral = Literal["pass", "violation", "unsure"]
 UnsureReasonLiteral = Literal[
@@ -30,6 +30,9 @@ class EvidenceItem(BaseModel):
 class LLMConstraintPrediction(BaseModel):
     """Schema enforced on LLM output — NO score/deduction field allowed (Proposal 2.4 & FAQ-11)."""
 
+    # G5: unknown keys (deduction, marks, score, ...) are dropped, never carried into a finding.
+    model_config = ConfigDict(extra="ignore")
+
     constraint: str
     verdict: VerdictLiteral
     evidence: list[EvidenceItem] = Field(default_factory=list)
@@ -37,6 +40,9 @@ class LLMConstraintPrediction(BaseModel):
 
 
 class LLMBatchResponse(BaseModel):
+    # G5: unknown top-level keys are dropped, never carried into a finding.
+    model_config = ConfigDict(extra="ignore")
+
     results: list[LLMConstraintPrediction]
 
 

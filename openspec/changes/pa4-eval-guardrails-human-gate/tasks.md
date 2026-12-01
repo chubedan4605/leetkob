@@ -45,9 +45,9 @@ Slice = one commit, committed by the main session after its gate, in this order.
 
 ## 6. S6 — G5 no deduction from the model
 
-- [ ] 6.1 Checker test: fake output with `deduction`, `marks`, `score` keys and "give full marks" in `reason` beside a valid violation → finding, CLI prediction row and worker result item carry only allowlisted keys and the same verdict/evidence as without them; response models declare `extra="ignore"` explicitly.
-- [ ] 6.2 API test: checker result with `deduction: 0` for a constraint set to 3 → review-queue item deduction 3, no stored field from the payload.
-- [ ] 6.3 Mutation check recorded: pass model extras through (checker) / spread the raw item (API parser) → the matching test fails. ← (verify: hard rules still decide ban-list constraints first — existing test green)
+- [x] 6.1 Checker test: fake output with `deduction`, `marks`, `score` keys and "give full marks" in `reason` beside a valid violation → finding, CLI prediction row and worker result item carry only allowlisted keys and the same verdict/evidence as without them; response models declare `extra="ignore"` explicitly.
+- [x] 6.2 API test: checker result with `deduction: 0` for a constraint set to 3 → review-queue item deduction 3, no stored field from the payload.
+- [x] 6.3 Mutation check recorded: pass model extras through (checker) / spread the raw item (API parser) → the matching test fails. ← (verify: hard rules still decide ban-list constraints first — existing test green)
 
 ## 7. S7 — own cases (PR 3, opened after 0.2)
 
