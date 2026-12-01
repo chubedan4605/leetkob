@@ -72,3 +72,18 @@ export function computeLlmRejectionRate(items: readonly ReviewQueueItem[]): numb
   const rejected = reviewedLlmViolations.filter((i) => i.taDecision === "REJECTED").length;
   return rejected / reviewedLlmViolations.length;
 }
+
+/** What the TA reads when the checker could not decide (G4); a missing code fails typecheck. */
+export const UNSURE_REASON_LABELS: Record<UnsureReason, string> = {
+  MODEL_RETURNED_UNSURE: "Mô hình không đủ chắc chắn — TA cần xem tay.",
+  INVALID_SCHEMA: "Mô hình trả kết quả sai định dạng — TA cần xem tay.",
+  EVIDENCE_LINE_MISMATCH: "Dòng bằng chứng của mô hình không khớp với mã nguồn — TA cần xem tay.",
+  TIMEOUT: "Mô hình phản hồi quá thời gian cho phép — TA cần xem tay.",
+  COST_BUDGET_EXCEEDED: "Lab đã dùng hết hạn mức chi phí gọi mô hình — TA cần xem tay.",
+  MODEL_OFF: "Mô hình đang tắt nên chưa kiểm tra ràng buộc này — TA cần xem tay.",
+  PROVIDER_ERROR: "Dịch vụ mô hình gặp lỗi khi kiểm tra — TA cần xem tay.",
+};
+
+export function unsureReasonLabel(reason: UnsureReason | undefined): string {
+  return UNSURE_REASON_LABELS[reason ?? "MODEL_RETURNED_UNSURE"];
+}

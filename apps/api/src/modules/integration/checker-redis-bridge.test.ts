@@ -260,3 +260,90 @@ describe("checker:results parsing and dead-lettering", () => {
     expect(firstDead.error).not.toBe("");
   });
 });
+
+describe("checker job carries the lab's cost state (G4)", () => {
+  it("sends the stored lab spend as labSpentUsd and the lab's own cap as labMaxCostUsd", async () => {
+    const authRepo = new InMemoryAuthRepository();
+    const repo = new InMemorySubmissionsRepository();
+    const judgeTransport = new InMemoryJudgeQueueTransport();
+    const checkerTransport = new InMemoryCheckerQueueTransport();
+    const now = new Date("2026-11-29T07:00:00.000Z");
+    seedInMemoryDemoAccounts(authRepo, repo);
+
+    const lab = await repo.createLab({
+      classId: DEMO_CLASSES.CLASS_A.id,
+      title: "sort-merge",
+      statementMd: "Implement merge sort.",
+      opensAt: new Date("2026-11-28T00:00:00.000Z"),
+      dueAt: new Date("2026-12-05T23:59:59.000Z"),
+      cpuTimeLimitSeconds: 1,
+      memoryLimitMb: 256,
+      maxCostUsd: 0.75,
+      testCases: [{ orderIndex: 0, input: "1\n", expectedOutput: "1\n", isSample: true }],
+      constraints: [
+        { code: "C1", type: "SEMANTIC", description: "Write your own sort.", deduction: 3 },
+      ],
+    });
+    await repo.recordCheckRunAndSpend({
+      submissionId: crypto.randomUUID(),
+      labId: lab.id,
+      model: "m",
+      promptVersion: "v1",
+      sanitizedSource: "",
+      rawResponseJson: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0.4,
+      latencyMs: 1,
+    });
+
+    const app = await buildApp({
+      authRepo,
+      repo,
+      clock: () => now,
+      queue: new QueueBasedJudgeEnqueuer(judgeTransport),
+      jwtSecret: JWT_SECRET,
+    });
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      payload: { email: DEMO_ACCOUNTS[3].email, password: DEMO_ACCOUNTS[3].password },
+    });
+    const token = (login.json() as { accessToken: string }).accessToken;
+    const sub = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/submissions`,
+      headers: { authorization: `Bearer ${token}`, "idempotency-key": IDEM_KEY_1 },
+      payload: { sourceCode: "int main() { return 0; }", language: "cpp17" },
+    });
+    const { submissionId } = sub.json() as { submissionId: string };
+    await judgeTransport.pushResult(
+      JSON.stringify({
+        submissionId,
+        labId: lab.id,
+        overallVerdict: "AC",
+        testResults: [
+          {
+            testCaseId: lab.testCases![0]!.testCaseId,
+            orderIndex: 0,
+            verdict: "AC",
+            cpuTimeMs: 1,
+            memoryKb: 1024,
+          },
+        ],
+        completedAt: now.toISOString(),
+      } satisfies JudgeResultPayload),
+    );
+    await createAcceptedToRedisCheckerConsumer({
+      judgeTransport,
+      checkerTransport,
+      repo,
+      clock: () => now,
+    }).drainAll();
+
+    expect(checkerTransport.jobs).toHaveLength(1);
+    const job = CheckerJobPayloadSchema.parse(JSON.parse(checkerTransport.jobs[0]!));
+    expect(job.labSpentUsd).toBeCloseTo(0.4, 6);
+    expect(job.labMaxCostUsd).toBe(0.75);
+  });
+});

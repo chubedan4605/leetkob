@@ -44,6 +44,8 @@ class WorkerState:
     """Per-process model spend; independent of the `labSpentUsd` a job carries."""
 
     spent_usd: float = 0.0
+    # Spend this process made per lab: the API sends a stale `labSpentUsd` to a queued burst.
+    spent_by_lab: dict[str, float] = field(default_factory=dict)
 
 
 def _text(raw: Any) -> str:
@@ -110,10 +112,10 @@ def _run_job(
 ) -> CheckerResult:
     # Once the process-wide ceiling is reached, report the lab as over budget so the pipeline
     # refuses the model call whatever `labSpentUsd` the job claims.
+    lab_max_cost_usd = job.lab_max_cost_usd or config.lab_max_cost_usd
+    effective_spent_usd = max(job.lab_spent_usd, state.spent_by_lab.get(job.lab_id, 0.0))
     lab_spent_usd = (
-        config.lab_max_cost_usd
-        if state.spent_usd >= config.max_spend_usd
-        else job.lab_spent_usd
+        lab_max_cost_usd if state.spent_usd >= config.max_spend_usd else effective_spent_usd
     )
     findings, cost_usd = check_submission_constraints(
         statement_md=job.statement_md,
@@ -125,9 +127,12 @@ def _run_job(
         provider_factory=provider_factory,
         timeout_seconds=config.timeout_seconds,
         lab_spent_usd=lab_spent_usd,
-        lab_max_cost_usd=config.lab_max_cost_usd,
+        lab_max_cost_usd=lab_max_cost_usd,
     )
     state.spent_usd += cost_usd
+    # The tally is the spend the lab had when this job ran plus this job's cost, so a stored
+    # `labSpentUsd` is never forgotten by the next job of the burst.
+    state.spent_by_lab[job.lab_id] = effective_spent_usd + cost_usd
     return CheckerResult(
         jobId=job.job_id,
         submissionId=job.submission_id,

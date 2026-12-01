@@ -201,8 +201,10 @@ def test_spend_accumulates_until_ceiling(monkeypatch):
     provider = RecordingProvider(cost=1.5)
     redis = FakeRedis()
     state = WorkerState()
-    for _ in range(3):
-        redis.lpush(QUEUE_KEYS["jobs"], JOB_JSON)
+    for i in range(3):
+        # One lab per job: the process-wide ceiling is under test, not the per-lab cap.
+        lab_id = f"c3e9a7b2-1d44-4f8e-a6b3-5e0f7d2c8{i:03d}"
+        redis.lpush(QUEUE_KEYS["jobs"], _job_json(i, labId=lab_id))
         process_one(redis, lambda: provider, state, 1, CONFIG)
 
     reasons = [r["results"][1].get("unsureReason") for r in _results(redis)]
@@ -218,3 +220,63 @@ def test_queue_keys_match_shared_contract():
     assert block is not None
     ts_keys = dict(re.findall(r"(\w+):\s*\"([^\"]+)\"", block.group(1)))
     assert ts_keys == QUEUE_KEYS
+
+
+def _job_json(index: int, **overrides) -> str:
+    job = json.loads(JOB_JSON)
+    job["jobId"] = f"5b0c6f0e-3a43-4d6e-8f55-0d1f6c3b7{index:03d}"
+    job.update(overrides)
+    return json.dumps(job)
+
+
+def test_burst_of_one_lab_stops_calling_model_once_cap_is_reached(monkeypatch):
+    # Every job sends labSpentUsd 0; only the worker's own tally can see the earlier spend.
+    monkeypatch.delenv("MODEL_OFF", raising=False)
+    provider = RecordingProvider(cost=0.25)
+    redis = FakeRedis()
+    state = WorkerState()
+    config = WorkerConfig(timeout_seconds=5.0, lab_max_cost_usd=1.0, max_spend_usd=100.0)
+    for i in range(10):
+        redis.lpush(QUEUE_KEYS["jobs"], _job_json(i, labSpentUsd=0))
+        process_one(redis, lambda: provider, state, 1, config)
+
+    results = _results(redis)[::-1]  # LPUSH: newest first
+    assert provider.calls == 4
+    assert [r["results"][1].get("unsureReason") for r in results] == (
+        [None] * 4 + ["COST_BUDGET_EXCEEDED"] * 6
+    )
+    assert all(r["results"][1]["verdict"] == "unsure" for r in results[4:])
+
+
+def test_job_lab_cap_overrides_environment_default(monkeypatch):
+    monkeypatch.delenv("MODEL_OFF", raising=False)
+    provider = RecordingProvider(cost=0.002)
+    redis = FakeRedis()
+    state = WorkerState()
+    config = WorkerConfig(timeout_seconds=5.0, lab_max_cost_usd=1.0, max_spend_usd=100.0)
+    for i in range(3):
+        redis.lpush(QUEUE_KEYS["jobs"], _job_json(i, labMaxCostUsd=0.002))
+        process_one(redis, lambda: provider, state, 1, config)
+
+    reasons = [r["results"][1].get("unsureReason") for r in _results(redis)[::-1]]
+    assert provider.calls == 1
+    assert reasons == [None, "COST_BUDGET_EXCEEDED", "COST_BUDGET_EXCEEDED"]
+
+
+def test_burst_with_reported_lab_spend_adds_to_that_spend(monkeypatch):
+    # Every job reports the same stored spend 0.40; each call adds to it, not to zero.
+    monkeypatch.delenv("MODEL_OFF", raising=False)
+    provider = RecordingProvider(cost=0.06)
+    redis = FakeRedis()
+    state = WorkerState()
+    config = WorkerConfig(timeout_seconds=5.0, lab_max_cost_usd=1.0, max_spend_usd=100.0)
+    for i in range(10):
+        redis.lpush(QUEUE_KEYS["jobs"], _job_json(i, labSpentUsd=0.40, labMaxCostUsd=0.50))
+        process_one(redis, lambda: provider, state, 1, config)
+
+    results = _results(redis)[::-1]  # LPUSH: newest first
+    assert provider.calls == 2
+    assert [r["results"][1].get("unsureReason") for r in results] == (
+        [None] * 2 + ["COST_BUDGET_EXCEEDED"] * 8
+    )
+    assert all(r["results"][1]["verdict"] == "unsure" for r in results[2:])

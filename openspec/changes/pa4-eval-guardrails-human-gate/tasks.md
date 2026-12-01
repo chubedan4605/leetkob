@@ -37,11 +37,11 @@ Slice = one commit, committed by the main session after its gate, in this order.
 
 ## 5. S5 — G4 per-lab cost cap
 
-- [ ] 5.1 API test (RED first): the enqueued checker job for a lab with stored spend 0.40 parses with `labSpentUsd` 0.40; fix the bridge to send `labSpentUsd` (no contract change).
-- [ ] 5.2 Checker tests (RED first): 10-job burst of one lab with sent spend 0 and a cap reached after job 4 → jobs 5–10 make no model call, `unsure`/`COST_BUDGET_EXCEEDED`; job with `labMaxCostUsd` 0.002 overrides env 1.00.
-- [ ] 5.3 `CheckerJob` reads optional `labMaxCostUsd`; worker keeps the per-lab tally and uses max(sent, tally) against the lab cap.
-- [ ] 5.4 Web: `unsureReason` → Vietnamese label map in `queue-logic.ts` with a unit test for all 7 codes; `TaReviewQueuePanel.tsx` shows the label instead of the raw code.
-- [ ] 5.5 Mutation check recorded: drop the tally → burst test fails; ignore `labMaxCostUsd` → lab-cap test fails. ← (verify: pnpm typecheck/lint/test and pytest green)
+- [x] 5.1 API test (RED first): the enqueued checker job for a lab with stored spend 0.40 parses with `labSpentUsd` 0.40; fix the bridge to send `labSpentUsd` (no contract change).
+- [x] 5.2 Checker tests (RED first): 10-job burst of one lab with sent spend 0 and a cap reached after job 4 → jobs 5–10 make no model call, `unsure`/`COST_BUDGET_EXCEEDED`; job with `labMaxCostUsd` 0.002 overrides env 1.00.
+- [x] 5.3 `CheckerJob` reads optional `labMaxCostUsd`; worker keeps the per-lab tally and uses max(sent, tally) against the lab cap.
+- [x] 5.4 Web: `unsureReason` → Vietnamese label map in `queue-logic.ts` with a unit test for all 7 codes; `TaReviewQueuePanel.tsx` shows the label instead of the raw code.
+- [x] 5.5 Mutation check recorded: drop the tally → burst test fails; ignore `labMaxCostUsd` → lab-cap test fails. ← (verify: pnpm typecheck/lint/test and pytest green)
 
 ## 6. S6 — G5 no deduction from the model
 

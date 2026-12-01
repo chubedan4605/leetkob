@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { UnsureReason } from "@leetkob/contracts";
 import {
   canPublishLab,
   computeLlmRejectionRate,
   groupReviewQueue,
   type ReviewQueueItem,
+  UNSURE_REASON_LABELS,
+  unsureReasonLabel,
 } from "./queue-logic.js";
 
 describe("TA Grouped Review Queue & Publish Gate Logic (Proposal 2.5 & FAQ-12)", () => {
@@ -78,5 +81,36 @@ describe("TA Grouped Review Queue & Publish Gate Logic (Proposal 2.5 & FAQ-12)",
 
   it("computes TA rejection rate on LLM proposals", () => {
     expect(computeLlmRejectionRate(sampleItems)).toBe(1.0);
+  });
+});
+
+describe("unsure reason labels (G4)", () => {
+  const all: UnsureReason[] = [
+    "MODEL_RETURNED_UNSURE",
+    "INVALID_SCHEMA",
+    "EVIDENCE_LINE_MISMATCH",
+    "TIMEOUT",
+    "COST_BUDGET_EXCEEDED",
+    "MODEL_OFF",
+    "PROVIDER_ERROR",
+  ];
+
+  it("has a Vietnamese sentence, not the raw code, for all 7 codes", () => {
+    expect(Object.keys(UNSURE_REASON_LABELS).sort()).toEqual([...all].sort());
+    for (const code of all) {
+      const label = unsureReasonLabel(code);
+      expect(label).not.toContain(code);
+      expect(label.length).toBeGreaterThan(20);
+    }
+  });
+
+  it("says the lab's model budget is used up for COST_BUDGET_EXCEEDED", () => {
+    expect(unsureReasonLabel("COST_BUDGET_EXCEEDED")).toBe(
+      "Lab đã dùng hết hạn mức chi phí gọi mô hình — TA cần xem tay.",
+    );
+  });
+
+  it("falls back to the model-unsure sentence when no reason is stored", () => {
+    expect(unsureReasonLabel(undefined)).toBe(unsureReasonLabel("MODEL_RETURNED_UNSURE"));
   });
 });
