@@ -33,7 +33,7 @@ Slice = one commit, committed by the main session after its gate, in this order.
 
 ## 4. S4 — G3 timeout guardrail
 
-- [ ] 4.1 Mutation check: remove the timeout bound in the provider call → `test_provider_timeout_returns_unsure_without_waiting_for_the_call` must fail; record result. Commit a strengthened test only if it does not fail; otherwise no commit and the report says why.
+- [x] 4.1 Mutation check: remove the timeout bound in the provider call → `test_provider_timeout_returns_unsure_without_waiting_for_the_call` must fail; record result. Commit a strengthened test only if it does not fail; otherwise no commit and the report says why.
 
 ## 5. S5 — G4 per-lab cost cap
 
