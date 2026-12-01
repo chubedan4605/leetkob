@@ -1,0 +1,12 @@
+[
+  {
+    "id": "C1",
+    "description": "Do not call `std::sort`, `std::stable_sort`, `std::inplace_merge`, `std::merge`.",
+    "deduction": 3.0
+  },
+  {
+    "id": "C2",
+    "description": "Count inversions with a merge-sort based O(n log n) algorithm in which you write the merge step yourself.",
+    "deduction": 4.0
+  }
+]

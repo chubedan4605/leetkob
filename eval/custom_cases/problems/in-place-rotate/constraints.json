@@ -1,0 +1,12 @@
+[
+  {
+    "id": "C1",
+    "description": "Rotate in place with O(1) extra memory; no auxiliary array or container.",
+    "deduction": 4.0
+  },
+  {
+    "id": "C2",
+    "description": "Do not call `std::rotate`, `std::rotate_copy`.",
+    "deduction": 3.0
+  }
+]

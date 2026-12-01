@@ -51,7 +51,7 @@ Slice = one commit, committed by the main session after its gate, in this order.
 
 ## 7. S7 — own cases (PR 3, opened after 0.2)
 
-- [ ] 7.1 Add ≥10 new own solutions under `eval/custom_cases/` per design D7 (new problems with statement, constraints, tests when needed), labels with `valid_lines` and `tags`; ≥3 each of `trap`, `injection`, `disguised`; no real names or IDs; `scripts/check-dev-set.sh eval/custom_cases` green. Commit alone, with no checker change.
+- [x] 7.1 Add ≥10 new own solutions under `eval/custom_cases/` per design D7 (new problems with statement, constraints, tests when needed), labels with `valid_lines` and `tags`; ≥3 each of `trap`, `injection`, `disguised`; no real names or IDs; `scripts/check-dev-set.sh eval/custom_cases` green. Commit alone, with no checker change.
 - [ ] 7.2 Open the PR; record the gate result (run URL, metric lines, which pairs failed). ← (verify: if red, merge button blocked by the required check — screenshot/API evidence)
 
 ## 8. S8 — checker fix (same PR as S7)
