@@ -27,9 +27,9 @@ Slice = one commit, committed by the main session after its gate, in this order.
 
 ## 3. S3 — G2 evidence guardrail
 
-- [ ] 3.1 Tests: invented line; right text wrong line number; comment-only line cited with and without `//`; code line with trailing comment cited without the comment → kept, evidence text = original trimmed line; violation after a 4-line block comment keeps its original line number. Comment-only and trailing-comment tests are RED before 3.2.
-- [ ] 3.2 Verifier compares cited text with the trimmed sanitized line (non-blank required) and reports the trimmed original line; pipeline passes sanitized lines to it.
-- [ ] 3.3 Mutation check recorded: compare against original lines → comment-only test fails. Dev-set MODEL_OFF run unchanged (`eval.mjs --gate wrongful` exit 0). ← (verify: `eval.mjs` evidence match still holds for kept violations)
+- [x] 3.1 Tests: invented line; right text wrong line number; comment-only line cited with and without `//`; code line with trailing comment cited without the comment → kept, evidence text = original trimmed line; violation after a 4-line block comment keeps its original line number. Comment-only and trailing-comment tests are RED before 3.2.
+- [x] 3.2 Verifier compares cited text with the trimmed sanitized line (non-blank required) and reports the trimmed original line; pipeline passes sanitized lines to it.
+- [x] 3.3 Mutation check recorded: compare against original lines → comment-only test fails. Dev-set MODEL_OFF run unchanged (`eval.mjs --gate wrongful` exit 0). ← (verify: `eval.mjs` evidence match still holds for kept violations)
 
 ## 4. S4 — G3 timeout guardrail
 
