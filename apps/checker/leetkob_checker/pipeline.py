@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
@@ -17,6 +19,13 @@ from .schemas import (
     LLMBatchResponse,
     UnsureReasonLiteral,
 )
+
+
+logger = logging.getLogger("leetkob_checker.pipeline")
+
+# Provider-agnostic: SDK errors expose an int `.code` (HTTP status); transient ones are worth a retry.
+TRANSIENT_CODES = frozenset({429, 500, 502, 503, 504})
+_sleep = time.sleep  # replaced in tests so backoff does not wait
 
 
 def _unsure_findings(
@@ -56,6 +65,40 @@ def _call_provider_bounded(
         executor.shutdown(wait=False, cancel_futures=True)
 
 
+def _call_with_transient_retry(
+    provider: SemanticLLMProvider, timeout_seconds: float, **call_kwargs
+) -> tuple[str, float]:
+    """Retry transient provider errors with exponential backoff; every attempt is throttled and
+    timed by `_call_provider_bounded`. Timeouts and non-transient errors propagate at once."""
+    max_retries = max(0, int(os.environ.get("LLM_TRANSIENT_RETRIES", "3")))
+    base_seconds = float(os.environ.get("LLM_RETRY_BASE_SECONDS", "5"))
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return _call_provider_bounded(provider, timeout_seconds, **call_kwargs)
+        except FuturesTimeoutError:
+            raise
+        except Exception as exc:
+            code = getattr(exc, "code", None)
+            transient = isinstance(code, int) and code in TRANSIENT_CODES
+            will_retry = transient and attempt <= max_retries
+            delay = base_seconds * 2 ** (attempt - 1)
+            # Class name / code / status only: the message may echo request details.
+            logger.warning(
+                "provider error %s code=%s status=%s attempt=%d/%d %s",
+                type(exc).__name__,
+                code,
+                getattr(exc, "status", None),
+                attempt,
+                max_retries + 1,
+                f"retry_in={delay:g}s" if will_retry else "giving up",
+            )
+            if not will_retry:
+                raise
+            _sleep(delay)
+
+
 def _run_semantic_stage(
     provider_factory: Callable[[], SemanticLLMProvider],
     statement_md: str,
@@ -74,7 +117,7 @@ def _run_semantic_stage(
     # Retry at most 1 time on schema validation failure (Proposal 2.2)
     for _attempt in range(2):
         try:
-            raw_json, call_cost = _call_provider_bounded(
+            raw_json, call_cost = _call_with_transient_retry(
                 provider,
                 timeout_seconds,
                 statement_md=statement_md,

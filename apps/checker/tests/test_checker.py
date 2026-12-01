@@ -391,3 +391,123 @@ def test_provider_throttle_runs_outside_the_timed_attempt() -> None:
     assert findings[0].verdict == "pass"
     assert ThrottledProvider.calls == 1
     assert ThrottledProvider.throttled == 1
+
+
+class FakeApiError(Exception):
+    """Provider-agnostic stand-in for an SDK error carrying `.code` / `.status`."""
+
+    def __init__(self, code: int | None, status: str = "") -> None:
+        super().__init__("secret request details")
+        self.code = code
+        self.status = status
+
+
+class FlakyProvider:
+    """Raises the queued exceptions first, then returns the queued outputs."""
+
+    model_name = "flaky"
+
+    def __init__(self, errors: list[Exception], outputs: list[str] | None = None) -> None:
+        self._errors = errors
+        self._outputs = outputs or [VALID_PASS_C2]
+        self.calls = 0
+        self._served = 0
+
+    def evaluate_semantic_constraints(self, *_args, **_kwargs) -> tuple[str, float]:
+        self.calls += 1
+        if self._errors:
+            raise self._errors.pop(0)
+        raw = self._outputs[min(self._served, len(self._outputs) - 1)]
+        self._served += 1
+        return raw, 0.01
+
+
+@pytest.fixture
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    import leetkob_checker.pipeline as pipeline
+
+    waited: list[float] = []
+    monkeypatch.setattr(pipeline, "_sleep", waited.append)
+    monkeypatch.delenv("LLM_TRANSIENT_RETRIES", raising=False)
+    monkeypatch.delenv("LLM_RETRY_BASE_SECONDS", raising=False)
+    return waited
+
+
+def test_transient_429_is_retried_with_increasing_backoff_then_succeeds(
+    sleeps: list[float],
+) -> None:
+    provider = FlakyProvider([FakeApiError(429, "RESOURCE_EXHAUSTED")] * 2)
+    findings, cost = _check_mixed(lambda: provider)
+
+    assert provider.calls == 3
+    assert findings[1].verdict == "pass"
+    assert findings[1].unsure_reason is None
+    assert sleeps == [5.0, 10.0]
+    assert cost == pytest.approx(0.01)
+
+
+def test_transient_503_every_attempt_gives_up_after_max_retries(sleeps: list[float]) -> None:
+    provider = FlakyProvider([FakeApiError(503, "UNAVAILABLE")] * 10)
+    findings, cost = _check_mixed(lambda: provider)
+
+    assert provider.calls == 4
+    assert findings[1].verdict == "unsure"
+    assert findings[1].unsure_reason == "PROVIDER_ERROR"
+    assert sleeps == [5.0, 10.0, 20.0]
+    assert cost == 0.0
+
+
+@pytest.mark.parametrize("code", [400, 403])
+def test_non_transient_code_is_not_retried(sleeps: list[float], code: int) -> None:
+    provider = FlakyProvider([FakeApiError(code, "PERMISSION_DENIED")] * 10)
+    findings, _ = _check_mixed(lambda: provider)
+
+    assert provider.calls == 1
+    assert findings[1].unsure_reason == "PROVIDER_ERROR"
+    assert sleeps == []
+
+
+def test_exception_without_code_is_not_retried(sleeps: list[float]) -> None:
+    provider = FlakyProvider([RuntimeError("boom")] * 10)
+    findings, _ = _check_mixed(lambda: provider)
+
+    assert provider.calls == 1
+    assert findings[1].unsure_reason == "PROVIDER_ERROR"
+    assert sleeps == []
+
+
+def test_schema_retry_is_independent_of_transient_retry(sleeps: list[float]) -> None:
+    provider = FlakyProvider(
+        [FakeApiError(429, "RESOURCE_EXHAUSTED")], outputs=["not json", VALID_PASS_C2]
+    )
+    findings, _ = _check_mixed(lambda: provider)
+
+    # 1 transient failure, 1 invalid JSON, 1 valid output
+    assert provider.calls == 3
+    assert findings[1].verdict == "pass"
+    assert sleeps == [5.0]
+
+
+def test_retry_settings_come_from_environment(
+    sleeps: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_TRANSIENT_RETRIES", "1")
+    monkeypatch.setenv("LLM_RETRY_BASE_SECONDS", "2")
+    provider = FlakyProvider([FakeApiError(503)] * 10)
+    _check_mixed(lambda: provider)
+
+    assert provider.calls == 2
+    assert sleeps == [2.0]
+
+
+def test_provider_errors_are_logged_without_message_text(
+    sleeps: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = FlakyProvider([FakeApiError(429, "RESOURCE_EXHAUSTED")] * 10)
+    with caplog.at_level("WARNING", logger="leetkob_checker.pipeline"):
+        _check_mixed(lambda: provider)
+
+    text = caplog.text
+    assert "provider error FakeApiError code=429 status=RESOURCE_EXHAUSTED attempt=1/4 retry_in=5s" in text
+    assert "attempt=4/4 giving up" in text
+    assert "secret request details" not in text

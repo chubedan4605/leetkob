@@ -17,6 +17,7 @@ Slice = one commit, committed by the main session after its gate, in this order.
 - [x] 1.4 Delete orphan `scripts/check-eval-run.mjs` (only caller removed in 1.3); verify `git grep check-eval-run` returns only docs history.
 - [x] 1.5 Add `.github/CODEOWNERS` per D1 with the team's GitHub handles (Master supplies them).
 - [ ] 1.6 Local run: `actionlint` (if installed) or YAML parse, pytest green, both check-dev-set green; after push, PR run green with cost and call count in the log. ← (verify: job fails when the secret is empty — run once with the key guard on a fork or with the secret unset in a test workflow_dispatch; artifacts present)
+- [x] 1.7 Checker fix for the blocked PR: retry transient provider errors (codes 429/500/502/503/504, `LLM_TRANSIENT_RETRIES`=3, `LLM_RETRY_BASE_SECONDS`=5 -> 5/10/20 s) in `pipeline.py`, log every provider exception (class/code/status/attempt, no message) and print `Provider errors: <code>=<n>` in the CLI; tests first (7 new in `test_checker.py`, 2 in `test_cli.py`). Evidence: `content/apply-report-S1-fix.md` (RED 8 errors + 2 failed, GREEN 43 passed, mutation retries=0 -> 4 failed).
 
 ## 2. S2 — G1 schema guardrail (PR 2)
 
