@@ -21,9 +21,9 @@ Slice = one commit, committed by the main session after its gate, in this order.
 
 ## 2. S2 — G1 schema guardrail (PR 2)
 
-- [ ] 2.1 Tests with a fake provider, no network: fenced JSON ×2, prose-wrapped JSON ×2, unknown verdict ×2 → all semantic constraints `unsure`/`INVALID_SCHEMA`; missing C3 → C3 `unsure`/`INVALID_SCHEMA`; duplicate C2 (pass + violation) with valid C3 → C2 `unsure`/`INVALID_SCHEMA`, C3 kept. Duplicate test is RED before 2.2.
-- [ ] 2.2 Verifier marks any constraint id that appears more than once as `unsure`/`INVALID_SCHEMA`.
-- [ ] 2.3 Mutation check recorded in `content/apply-report-S2.md`: last-wins restored → duplicate test fails; lenient `{…}` extraction → fenced/prose tests fail. ← (verify: each G1 test fails under its mutation, passes after restore)
+- [x] 2.1 Tests with a fake provider, no network: fenced JSON ×2, prose-wrapped JSON ×2, unknown verdict ×2 → all semantic constraints `unsure`/`INVALID_SCHEMA`; missing C3 → C3 `unsure`/`INVALID_SCHEMA`; duplicate C2 (pass + violation) with valid C3 → C2 `unsure`/`INVALID_SCHEMA`, C3 kept. Duplicate test is RED before 2.2.
+- [x] 2.2 Verifier marks any constraint id that appears more than once as `unsure`/`INVALID_SCHEMA`.
+- [x] 2.3 Mutation check recorded in `content/apply-report-S2.md`: last-wins restored → duplicate test fails; lenient `{…}` extraction → fenced/prose tests fail. ← (verify: each G1 test fails under its mutation, passes after restore)
 
 ## 3. S3 — G2 evidence guardrail
 

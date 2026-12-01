@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import Counter
+
 from .schemas import (
     CheckedFinding,
     ConstraintSpec,
@@ -17,6 +19,7 @@ def verify_and_guardrail_llm_output(
     """
     Deterministic Guardrail Verifier (Proposal 2.2 & FAQ-09):
     - Missing constraint in response -> `unsure` (`INVALID_SCHEMA`)
+    - Constraint id appearing more than once -> `unsure` (`INVALID_SCHEMA`)
     - Model returned `unsure` -> `unsure` (`MODEL_RETURNED_UNSURE`)
     - Model returned `violation` with empty evidence OR any evidence line out-of-range
       OR `ev.text.strip() != original_lines[ev.line - 1].strip()` -> `unsure` (`EVIDENCE_LINE_MISMATCH`)
@@ -24,9 +27,23 @@ def verify_and_guardrail_llm_output(
     by_id: dict[str, LLMConstraintPrediction] = {
         item.constraint: item for item in parsed_response.results
     }
+    id_counts = Counter(item.constraint for item in parsed_response.results)
     findings: list[CheckedFinding] = []
 
     for spec in constraints:
+        if id_counts[spec.id] > 1:
+            findings.append(
+                CheckedFinding(
+                    constraint=spec.id,
+                    source="LLM",
+                    verdict="unsure",
+                    evidence=[],
+                    reason="Mô hình trả trùng kết quả cho ràng buộc này.",
+                    unsure_reason="INVALID_SCHEMA",
+                )
+            )
+            continue
+
         pred = by_id.get(spec.id)
         if pred is None:
             findings.append(
