@@ -66,13 +66,7 @@ class RecordingProvider:
         self.calls = 0
 
     def evaluate_semantic_constraints(
-        self,
-        statement_md,
-        constraints,
-        sanitized_code,
-        original_lines,
-        timeout_seconds,
-        hard_rule_constraints=(),
+        self, statement_md, constraints, sanitized_code, original_lines, timeout_seconds
     ):
         self.calls += 1
         results = [

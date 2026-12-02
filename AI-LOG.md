@@ -74,9 +74,19 @@ By hand: duyệt việc sửa câu ràng buộc; tự đặt key chạy thử v�
 
 ---
 
+## 2026-12-02 — PA#4: revert commit `0c2cfd9` (quy tắc 7 làm tụt recall bộ dev trên PR #6)
+
+Tool: Antigravity (Gemini 4).
+Asked for: kiểm tra lượt CI đỏ `46871849508` của PR #6 (`test/pa4-own-cases`), revert commit `0c2cfd9` mà không viết lại lịch sử git, và chạy lại toàn bộ kiểm thử.
+Kept: `git revert 0c2cfd9` đưa prompt về `PROMPT_VERSION` v1.1.0 (bỏ quy tắc 7 và mục `Already Checked by Deterministic Rules`) trong khi vẫn giữ nguyên toàn bộ 15 ca tự viết (`a8512b9`) và bản sửa câu C1 khớp đề (`1ad2e7b`); lịch sử git giữ nguyên trạng, không rebase/squash.
+Changed: lượt CI `46871849508` cho thấy quy tắc 7 của `0c2cfd9` không sửa được `ro04` (thực chất do câu C1 thiếu ngoại lệ mảng input và đã được sửa ở `1ad2e7b`) mà ngược lại làm recall bộ dev tụt xuống 84,4% (< 90%) vì 4 ca `sort-merge` C2 chuyển sang `unsure`.
+Rejected: giữ quy tắc 7 rồi thêm điều kiện chắp vá cho `sort-merge` trong prompt (vi phạm quy tắc cấm tune theo dev set); sửa hoặc rebase lịch sử git để giấu commit `0c2cfd9`.
+By hand: xác nhận nguyên nhân từ log CI `46871849508` và đối chiếu trước khi push lên PR #6.
+
+---
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
-- **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc trong `constraints.json` (ràng buộc ngữ nghĩa để chấm; ràng buộc luật cứng chỉ làm ngữ cảnh, không cho mô hình chấm), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
+- **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
 - **Vì sao chấp nhận được:** sinh viên được thông báo rõ ngay tại màn hình nộp bài (theo FAQ-06); mọi thông tin định danh cá nhân (PII) và comment tự do đã bị loại bỏ trước khi rời hệ thống.
 - **Mô hình không quyết định kết quả cuối:** các ràng buộc danh sách cấm (`Do not use` / `Do not call`) do luật cứng `tree-sitter-cpp` quyết mà không gọi mô hình; đầu ra mô hình chỉ gồm `pass` / `violation` / `unsure` kèm bằng chứng (không có điểm số); mọi đề xuất phải qua bước kiểm tra khớp dòng gốc và do **TA duyệt trước khi Publish** (FAQ-09, FAQ-11, FAQ-12).
 - **Kiểm soát rủi ro:** bọc mã nguồn trong thẻ dữ liệu chống prompt injection, ép JSON Schema kèm retry tối đa 1 lần, đối chiếu bằng chứng từng dòng với code gốc (lệch → `unsure`), giới hạn timeout mỗi lần gọi và trần chi phí cho từng lab (vượt → `unsure`).

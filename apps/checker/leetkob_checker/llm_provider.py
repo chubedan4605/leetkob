@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-from typing import Callable, Literal, Protocol, Sequence
+from typing import Callable, Literal, Protocol
 
 from pydantic import BaseModel, Field, create_model
 
@@ -18,7 +18,6 @@ RULES:
 4. If the code satisfies the constraint, return 'pass'.
 5. When ambiguous, macro-obfuscated beyond certainty, or amortized-analysis uncertain, return 'unsure' (0 false positives is the highest priority).
 6. In the `constraint` field return only the constraint id exactly as listed (e.g. `C2`), never its text.
-7. Judge each constraint on its own text. Constraints listed as already checked by deterministic rules are not yours to judge: a call they forbid is evidence for a constraint you check only when that call itself breaks the requirement you are checking (a library call breaks "write it yourself"; whether it breaks an extra-memory or complexity limit depends on what that routine actually allocates or costs, not on whether it is banned elsewhere).
 """
 
 
@@ -71,30 +70,6 @@ def _limiter() -> MinIntervalLimiter:
     return _shared_limiter
 
 
-def build_semantic_prompt(
-    statement_md: str,
-    constraints: Sequence[ConstraintSpec],
-    sanitized_code: str,
-    hard_rule_constraints: Sequence[ConstraintSpec] = (),
-) -> str:
-    """User prompt: statement, constraints already settled by hard rules (context only), the
-    semantic constraints to judge, then the numbered sanitized code."""
-    checked_block = ""
-    if hard_rule_constraints:
-        lines = "\n".join(f"- {c.id}: {c.description}" for c in hard_rule_constraints)
-        checked_block = (
-            "## Already Checked by Deterministic Rules (do not judge these)\n" f"{lines}\n\n"
-        )
-    constraints_block = "\n".join(f"- {c.id}: {c.description}" for c in constraints)
-    return (
-        f"## Problem Statement\n{statement_md}\n\n"
-        f"{checked_block}"
-        f"## Semantic Constraints to Check\n{constraints_block}\n\n"
-        f"## Sanitized Student Code (1-based line numbers)\n"
-        f"{format_numbered_code_for_prompt(sanitized_code)}\n"
-    )
-
-
 class SemanticLLMProvider(Protocol):
     model_name: str
 
@@ -105,7 +80,6 @@ class SemanticLLMProvider(Protocol):
         sanitized_code: str,
         original_lines: list[str],
         timeout_seconds: float,
-        hard_rule_constraints: Sequence[ConstraintSpec] = (),
     ) -> tuple[str, float]:
         """Returns (raw_json_string, estimated_cost_usd)."""
         ...
@@ -136,13 +110,16 @@ class GeminiProvider:
         sanitized_code: str,
         original_lines: list[str],
         timeout_seconds: float,
-        hard_rule_constraints: Sequence[ConstraintSpec] = (),
     ) -> tuple[str, float]:
         from google.genai import types
 
         del original_lines
-        prompt = build_semantic_prompt(
-            statement_md, constraints, sanitized_code, hard_rule_constraints
+        constraints_block = "\n".join(f"- {c.id}: {c.description}" for c in constraints)
+        prompt = (
+            f"## Problem Statement\n{statement_md}\n\n"
+            f"## Semantic Constraints to Check\n{constraints_block}\n\n"
+            f"## Sanitized Student Code (1-based line numbers)\n"
+            f"{format_numbered_code_for_prompt(sanitized_code)}\n"
         )
 
         response = self._client.models.generate_content(
