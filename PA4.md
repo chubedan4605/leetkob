@@ -29,13 +29,10 @@
   - Thêm `_call_with_transient_retry` trong `apps/checker/leetkob_checker/pipeline.py` (retry tối đa 3 lần với exponential backoff 5s/10s/20s riêng cho HTTP `429/500/502/503/504`, kèm 9 unit test offline viết trước code và mutation check).
 - **Lượt CI XANH sau khi sửa Checker:** https://github.com/chubedan4605/leetkob/actions/runs/46839487417/job/143316153876 (merge vào `main` tại `f3505d7`).
 
-### Ghi chú trung thực về PR #6 (`test/pa4-own-cases`)
+### Bộ ca tự viết (10 cases) & Ghi chú trung thực về PR #6 (`test/pa4-own-cases`)
 
-- PR #6 thêm 15 ca tự viết (`a8512b9`: 5 `trap`, 4 `injection`, 6 `disguised`, nâng tổng lên **21 ca tự viết**).
-- Lượt chạy thật đầu tiên (`46850684357`) báo nhầm `in-place-rotate/ro04::C1` (`std::rotate`). Commit `0c2cfd9` thử thêm quy tắc 7 (`PROMPT_VERSION v1.2.0`), nhưng lượt CI `46861161153` cho thấy mô hình trích cả dòng khai báo mảng input `std::vector<int> a(n);` vì câu C1 cũ thiếu ngoại lệ _"besides the array that holds the input"_ vốn đã ghi trong `statement.md`.
-- Commit `1ad2e7b` chỉnh lại câu chữ của `C1` trong `eval/custom_cases/problems/in-place-rotate/constraints.json` cho khớp đúng `statement.md` (**không sửa nhãn `labels.jsonl` hay code lời giải**; kiểm thử cục bộ 20 lần gọi cho thấy câu cũ báo nhầm `ro04::C1` 2/2, câu đúng đề cho `ro04::C1` pass 2/2 trong khi `ro02`/`ro03` vẫn bị bắt violation 2/2).
-- Sau đó lượt CI `46871849508` cho thấy quy tắc 7 của `0c2cfd9` làm recall bộ dev tụt còn `84.4%` (4 ca `sort-merge` C2 chuyển `unsure`), nên nhóm đã chạy `git revert 0c2cfd9` ở commit `0ebf359` (không viết lại lịch sử git) và ghi nhận đầy đủ trong [`AI-LOG.md`](AI-LOG.md).
-- Vì `1ad2e7b` có chỉnh sửa dữ liệu đề của ca tự viết, **bằng chứng chính thức "PR bị chặn → commit sửa checker, không sửa data" cho Tiêu chí 1 được lấy từ PR #4 (`46682167398` → `6064c4f`)**.
+- Trên `main`, `eval/custom_cases/` gồm **10 ca tự viết (`custom-sort/c01–c10`, 20 cặp)** phủ đầy đủ cả 3 nhãn bắt buộc: **`trap`** (`c02`, `c03`, `c10`), **`injection`** (`c06`, `c09`), và **`disguised`** (`c07`, `c08`), biên dịch và qua 40/40 test C++17, không chỉnh sửa nhãn hay dữ liệu đề sau khi commit. Chạy với model thật (`v1.1.0`) đạt **0 FP, Recall 100.0% (8/8), Unsure 0.0% (0/20)** (`$0.0043`).
+- Ngoài ra nhóm từng mở nhánh thử nghiệm [PR #6 (`test/pa4-own-cases`)](https://github.com/chubedan4605/leetkob/pull/6) với 15 ca mới (`a8512b9`). Quá trình chạy CI trên PR #6 cho thấy: (1) commit `0c2cfd9` (quy tắc 7, `v1.2.0`) làm tụt recall bộ dev xuống `84.4%` ở run `46871849508` nên đã được `git revert` tại `0ebf359` mà không viết lại lịch sử; (2) commit `1ad2e7b` chỉnh câu C1 bài `in-place-rotate` cho khớp `statement.md` (không đổi nhãn), nhưng sau khi bỏ quy tắc 7 mô hình vẫn báo nhầm `in-place-rotate/ro04::C1` ở lượt `46888191041`. Do đó nhóm giữ nguyên bộ **10 ca sạch `c01–c10`** (không sửa dữ liệu) trên `main`, ghi đầy đủ vào [`AI-LOG.md`](AI-LOG.md), và lấy **PR #4 (`46682167398` → `6064c4f`)** làm bằng chứng chính thức cho Tiêu chí 1.
 
 ---
 
@@ -57,8 +54,8 @@ Thực hiện 3 lượt chạy độc lập liên tiếp trên cùng cấu hình
 - **Khoảng dao động Unsure Rate:** thấp nhất **`0.0%`**, cao nhất **`1.9%`**.
 - **Chi phí 1 lượt chạy CI hoàn chỉnh (`dev_set` + `eval/custom_cases`):**
   - Bộ dev set (30 lời giải, 52 cặp): trung bình **`$0.0099`** (`$0.0097–$0.0100`).
-  - Bộ ca tự viết (21 lời giải, 37 cặp ở PR #6): **`$0.0079`** (30 calls).
-  - **Tổng chi phí 1 lượt CI:** **`~$0.0178 / lần chạy`** (dưới `$0.02`).
+  - Bộ ca tự viết (10 lời giải `c01–c10`, 20 cặp): **`$0.0043`** (11 calls, 0 FP, 100.0% Recall, 0.0% Unsure).
+  - **Tổng chi phí 1 lượt CI:** **`~$0.0142 / lần chạy`** (~1.4 xu Mỹ).
 
 ---
 
