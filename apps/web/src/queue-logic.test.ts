@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canPublishLab,
   computeLlmRejectionRate,
+  describeUnsureReason,
   groupReviewQueue,
   type ReviewQueueItem,
 } from "./queue-logic.js";
@@ -78,5 +79,23 @@ describe("TA Grouped Review Queue & Publish Gate Logic (Proposal 2.5 & FAQ-12)",
 
   it("computes TA rejection rate on LLM proposals", () => {
     expect(computeLlmRejectionRate(sampleItems)).toBe(1.0);
+  });
+
+  it("formats human-readable TA explanations for unsure reasons including Cost Cap (PA#4 Guardrail 4)", () => {
+    const costCap = describeUnsureReason("COST_BUDGET_EXCEEDED");
+    expect(costCap.isCostCap).toBe(true);
+    expect(costCap.label).toContain("trần chi phí");
+
+    const timeout = describeUnsureReason("TIMEOUT");
+    expect(timeout.isCostCap).toBe(false);
+    expect(timeout.label.length).toBeGreaterThan(0);
+
+    const evidence = describeUnsureReason("EVIDENCE_LINE_MISMATCH");
+    expect(evidence.isCostCap).toBe(false);
+    expect(evidence.label).toContain("bằng chứng");
+
+    const fallback = describeUnsureReason(undefined);
+    expect(fallback.isCostCap).toBe(false);
+    expect(fallback.label.length).toBeGreaterThan(0);
   });
 });

@@ -11,6 +11,7 @@ import {
 import {
   canPublishLab,
   computeLlmRejectionRate,
+  describeUnsureReason,
   groupReviewQueue,
   type ReviewQueueItem,
 } from "../queue-logic.js";
@@ -145,6 +146,10 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
     queueItems,
   });
   const rejectionRate = computeLlmRejectionRate(queueItems);
+  const costCapItemsCount = grouped.unsureItems.filter(
+    (item) => item.unsureReason === "COST_BUDGET_EXCEEDED",
+  ).length;
+  const isCostCapReached = lab.spentCostUsd >= lab.maxCostUsd || costCapItemsCount > 0;
 
   async function submitDecision(
     findingId: string,
@@ -302,6 +307,24 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
           className="rounded-[var(--radius-sm)] border border-[var(--verdict-wa)] bg-[var(--verdict-wa-bg)] px-4 py-3 text-xs text-[var(--verdict-wa)]"
         >
           {error}
+        </div>
+      )}
+      {isCostCapReached && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-[var(--radius-sm)] border border-[var(--verdict-tle)] bg-[var(--verdict-tle-bg)] px-4 py-3 text-xs text-[var(--verdict-tle)]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <span className="font-semibold">Đã chạm trần chi phí LLM của lab:</span> Chi phí đã dùng{" "}
+            <span className="font-mono-code font-semibold">
+              ${lab.spentCostUsd.toFixed(4)} / ${lab.maxCostUsd.toFixed(2)}
+            </span>
+            .{" "}
+            {costCapItemsCount > 0
+              ? `Có ${costCapItemsCount} mục được chuyển sang unsure (COST_BUDGET_EXCEEDED) để TA kiểm tra thủ công.`
+              : "Các ràng buộc ngữ nghĩa tiếp theo sẽ chuyển sang unsure để TA kiểm tra thủ công."}
+          </div>
         </div>
       )}
       {publishNotice && (
@@ -656,6 +679,7 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
                   const raw = rawById.get(item.id);
                   const lineVal = unsureLineInput[item.id] ?? "";
                   const dec = decisionBadge(item.taDecision);
+                  const unsureMeta = describeUnsureReason(item.unsureReason);
                   return (
                     <div key={item.id} className="space-y-2.5 px-5 py-4 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -666,8 +690,15 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
                           <span className="font-mono-code rounded bg-[var(--bg-hover)] px-2 py-0.5 font-semibold tabular-nums">
                             {item.constraintCode} (-{item.deduction}đ)
                           </span>
-                          <span className="font-mono-code rounded bg-[var(--verdict-tle-bg)] px-2 py-0.5 text-[11px] text-[var(--verdict-tle)]">
-                            {item.unsureReason ?? "MODEL_RETURNED_UNSURE"}
+                          <span
+                            className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                              unsureMeta.isCostCap
+                                ? "bg-[var(--verdict-wa-bg)] text-[var(--verdict-wa)]"
+                                : "bg-[var(--verdict-tle-bg)] text-[var(--verdict-tle)]"
+                            }`}
+                            title={unsureMeta.code}
+                          >
+                            {unsureMeta.label} ({unsureMeta.code})
                           </span>
                           <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
                             {dec.label}
@@ -739,7 +770,7 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
             )}
           </section>
 
-          {/* Group 4: 10% Random Pass Sample (FAQ-10) */}
+          {/* Group 4: 10% Random Pass Sample (FAQ-10 & PA#4 Criterion 4) */}
           <section className="oj-panel overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] px-5 py-3">
               <div className="flex items-center gap-2">
@@ -750,6 +781,9 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
                   Mẫu kiểm toán 10% bài Pass ({grouped.sampledPasses.length}) (FAQ-10)
                 </h3>
               </div>
+              <span className="text-xs text-[var(--text-muted)]">
+                Chọn ngẫu nhiên 10% (làm tròn lên) bởi server — bắt buộc duyệt trước khi Publish
+              </span>
             </div>
 
             {grouped.sampledPasses.length === 0 ? (
@@ -759,36 +793,58 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
             ) : (
               <div className="divide-y divide-[var(--border-subtle)]">
                 {grouped.sampledPasses.map((item) => {
+                  const raw = rawById.get(item.id);
                   const dec = decisionBadge(item.taDecision);
                   return (
-                    <div
-                      key={item.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono-code font-semibold text-[var(--text-primary)]">
-                          {item.studentAnonLabel}
-                        </span>
-                        <span className="font-mono-code rounded bg-[var(--bg-hover)] px-1.5 py-0.5">
-                          {item.constraintCode}
-                        </span>
-                        <span className="text-[var(--text-secondary)]">{item.reason}</span>
+                    <div key={item.id} className="space-y-2 px-5 py-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                            {item.studentAnonLabel}
+                          </span>
+                          <span className="font-mono-code rounded bg-[var(--bg-hover)] px-1.5 py-0.5">
+                            {item.constraintCode}
+                          </span>
+                          <span className="text-[var(--text-secondary)]">{item.reason}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
+                            {dec.label}
+                          </span>
+                          {item.taDecision === "PENDING" && (
+                            <button
+                              type="button"
+                              disabled={busyId === item.id}
+                              onClick={() => void submitDecision(item.id, "APPROVED_PASS")}
+                              className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-ac)] bg-[var(--verdict-ac-bg)] px-3 py-1 font-medium text-[var(--verdict-ac)]"
+                            >
+                              Xác nhận Pass
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
-                          {dec.label}
-                        </span>
-                        {item.taDecision === "PENDING" && (
+
+                      {raw?.sourceCode && (
+                        <div>
                           <button
                             type="button"
-                            disabled={busyId === item.id}
-                            onClick={() => void submitDecision(item.id, "APPROVED_PASS")}
-                            className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-ac)] bg-[var(--verdict-ac-bg)] px-3 py-1 font-medium text-[var(--verdict-ac)]"
+                            onClick={() =>
+                              setExpandedCodeId(expandedCodeId === item.id ? null : item.id)
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--verdict-info)] hover:underline"
                           >
-                            Xác nhận Pass
+                            <Code2 className="h-3.5 w-3.5" />
+                            <span>
+                              {expandedCodeId === item.id
+                                ? "Ẩn mã nguồn"
+                                : "Xem mã nguồn đối chiếu mẫu 10%"}
+                            </span>
                           </button>
-                        )}
-                      </div>
+                          {expandedCodeId === item.id && (
+                            <SourceCodeDiffViewer sourceCode={raw.sourceCode} highlightLines={[]} />
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

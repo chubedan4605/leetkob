@@ -72,3 +72,59 @@ export function computeLlmRejectionRate(items: readonly ReviewQueueItem[]): numb
   const rejected = reviewedLlmViolations.filter((i) => i.taDecision === "REJECTED").length;
   return rejected / reviewedLlmViolations.length;
 }
+
+/**
+ * Theo PA#4 Guardrail 4 & FAQ-09:
+ * Chuyển mã `unsureReason` thành giải thích rõ ràng để TA biết chính xác vì sao mục này là `unsure`
+ * (đặc biệt khi chạm trần chi phí lab `COST_BUDGET_EXCEEDED`).
+ */
+export function describeUnsureReason(reason?: UnsureReason): {
+  code: string;
+  label: string;
+  isCostCap: boolean;
+} {
+  switch (reason) {
+    case "COST_BUDGET_EXCEEDED":
+      return {
+        code: "COST_BUDGET_EXCEEDED",
+        label: "Đã chạm trần chi phí lab — chưa gọi LLM, cần TA tự kiểm tra",
+        isCostCap: true,
+      };
+    case "TIMEOUT":
+      return {
+        code: "TIMEOUT",
+        label: "Quá thời gian chờ phản hồi mô hình (Timeout)",
+        isCostCap: false,
+      };
+    case "INVALID_SCHEMA":
+      return {
+        code: "INVALID_SCHEMA",
+        label: "Đầu ra mô hình sai cấu trúc JSON/schema",
+        isCostCap: false,
+      };
+    case "EVIDENCE_LINE_MISMATCH":
+      return {
+        code: "EVIDENCE_LINE_MISMATCH",
+        label: "Dòng bằng chứng mô hình trích dẫn không khớp code gốc",
+        isCostCap: false,
+      };
+    case "MODEL_OFF":
+      return {
+        code: "MODEL_OFF",
+        label: "Mô hình đang tắt (MODEL_OFF=1)",
+        isCostCap: false,
+      };
+    case "PROVIDER_ERROR":
+      return {
+        code: "PROVIDER_ERROR",
+        label: "Lỗi kết nối nhà cung cấp mô hình",
+        isCostCap: false,
+      };
+    default:
+      return {
+        code: reason ?? "MODEL_RETURNED_UNSURE",
+        label: "Mô hình không đủ chắc chắn — cần TA kết luận",
+        isCostCap: false,
+      };
+  }
+}
