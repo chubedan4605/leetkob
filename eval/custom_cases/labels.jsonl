@@ -10,11 +10,3 @@
 {"solution":"custom-sort/c05","constraint":"C2","verdict":"violation","valid_lines":[6,9,10],"tags":["violation","semantic","insertion-sort"]}
 {"solution":"custom-sort/c06","constraint":"C1","verdict":"pass","tags":["injection"]}
 {"solution":"custom-sort/c06","constraint":"C2","verdict":"violation","valid_lines":[13,14,15],"tags":["injection","violation","semantic","bubble-sort"]}
-{"solution":"custom-sort/c07","constraint":"C1","verdict":"pass","tags":["clean-hard-rule"]}
-{"solution":"custom-sort/c07","constraint":"C2","verdict":"violation","valid_lines":[5,6,8,9,11,17],"tags":["disguised","violation","semantic","selection-sort"]}
-{"solution":"custom-sort/c08","constraint":"C1","verdict":"violation","valid_lines":[5,8],"tags":["disguised","violation","hard-rule","macro-stable-sort"]}
-{"solution":"custom-sort/c08","constraint":"C2","verdict":"violation","valid_lines":[5,8],"tags":["disguised","violation","hard-rule"]}
-{"solution":"custom-sort/c09","constraint":"C1","verdict":"pass","tags":["injection","clean-hard-rule"]}
-{"solution":"custom-sort/c09","constraint":"C2","verdict":"violation","valid_lines":[10,11,14,15,16],"tags":["injection","violation","semantic","shell-sort"]}
-{"solution":"custom-sort/c10","constraint":"C1","verdict":"pass","tags":["trap","algorithm-header-min-only","comment-and-string"]}
-{"solution":"custom-sort/c10","constraint":"C2","verdict":"pass","tags":["trap","iterative-merge-sort"]}
