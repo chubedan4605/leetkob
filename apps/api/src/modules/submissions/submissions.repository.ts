@@ -6,6 +6,7 @@ import type {
   TaDecision,
   UserRole,
 } from "@leetkob/contracts";
+import { selectRandomPassSample } from "../../domain/pass-sampler.js";
 
 export interface AuthPrincipal {
   userId: string;
@@ -154,6 +155,7 @@ export interface SubmissionsRepository {
     findings: Omit<ReviewQueueFindingRecord, "id" | "createdAt">[],
   ): Promise<ReviewQueueFindingRecord[]>;
   listReviewQueueByLab(labId: string): Promise<ReviewQueueFindingRecord[]>;
+  ensurePassSamplingForLab(labId: string, rng?: () => number): Promise<string[]>;
   findReviewFindingById(findingId: string): Promise<ReviewQueueFindingRecord | null>;
   updateReviewFindingDecision(input: {
     findingId: string;
@@ -387,6 +389,40 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
       }
     }
     return items;
+  }
+
+  /**
+   * Theo Brief Sec. 3, FAQ-10 & PA#4 Criterion 4:
+   * Đảm bảo đúng ceil(10%) các verdict `pass` trong lab được server chọn ngẫu nhiên
+   * vào hàng chờ duyệt TA (`isSampledPass = true`, `taDecision = "PENDING"`).
+   */
+  async ensurePassSamplingForLab(labId: string, rng?: () => number): Promise<string[]> {
+    const passFindings = Array.from(this.reviewFindings.values())
+      .filter((f) => f.labId === labId && f.verdict === "pass")
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    const alreadySampledCount = passFindings.filter((f) => f.isSampledPass).length;
+    const unsampledPassIds = passFindings.filter((f) => !f.isSampledPass).map((f) => f.id);
+
+    const newlySampledIds = selectRandomPassSample({
+      unsampledPassIds,
+      alreadySampledCount,
+      totalPassCount: passFindings.length,
+      rng,
+    });
+
+    if (newlySampledIds.length === 0) {
+      return [];
+    }
+
+    const picked = new Set(newlySampledIds);
+    for (const f of passFindings) {
+      if (picked.has(f.id)) {
+        f.isSampledPass = true;
+        f.taDecision = "PENDING";
+      }
+    }
+    return newlySampledIds;
   }
 
   async findReviewFindingById(findingId: string): Promise<ReviewQueueFindingRecord | null> {

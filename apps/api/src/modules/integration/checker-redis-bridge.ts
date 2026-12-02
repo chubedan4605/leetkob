@@ -211,8 +211,10 @@ export class CheckerResultConsumer {
   constructor(
     private readonly checkerTransport: CheckerQueueTransport,
     private readonly repo: SubmissionsRepository,
-    private readonly randomFn: () => number = Math.random,
-  ) {}
+    _randomFn?: () => number,
+  ) {
+    void _randomFn;
+  }
 
   /**
    * Returns null when the queue is empty and "dead-lettered" when the popped message did not
@@ -252,7 +254,10 @@ export class CheckerResultConsumer {
 
     const findingsToStore: Array<Omit<ReviewQueueFindingRecord, "id" | "createdAt">> =
       payload.results.map((item: CheckerProposalItem) => {
-        const isSampledPass = item.verdict === "pass" && this.randomFn() < 0.1;
+        // Theo Brief Sec. 3, FAQ-10 & PA#4 Criterion 4:
+        // `pass` verdicts enter unsampled first; the server draws an exact random ceil(10%)
+        // sample across the lab via `ensurePassSamplingForLab` (never per-item Bernoulli).
+        const requiresReview = item.verdict === "violation" || item.verdict === "unsure";
         return {
           ...item,
           labId: payload.labId,
@@ -260,11 +265,8 @@ export class CheckerResultConsumer {
           studentId: submission.studentId,
           model: payload.model,
           promptVersion: payload.promptVersion,
-          isSampledPass,
-          taDecision:
-            item.verdict === "violation" || item.verdict === "unsure" || isSampledPass
-              ? "PENDING"
-              : "APPROVED_PASS",
+          isSampledPass: false,
+          taDecision: requiresReview ? "PENDING" : "APPROVED_PASS",
         };
       });
 

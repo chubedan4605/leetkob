@@ -22,6 +22,7 @@ export interface BuildAppOptions {
   queue?: JudgeQueueEnqueuer;
   jwtSecret?: string;
   logger?: boolean;
+  passSampleRng?: () => number;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -61,7 +62,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerAuthRoutes(app, { authRepo, clock, jwtSecret: options.jwtSecret });
   registerLabRoutes(app, { authRepo, repo, clock, jwtSecret: options.jwtSecret });
   registerReviewRoutes(app, { repo, clock, jwtSecret: options.jwtSecret });
-  registerSubmissionRoutes(app, { repo, clock, queue, jwtSecret: options.jwtSecret });
+  registerSubmissionRoutes(app, {
+    repo,
+    clock,
+    queue,
+    jwtSecret: options.jwtSecret,
+    passSampleRng: options.passSampleRng,
+  });
 
   return app;
 }

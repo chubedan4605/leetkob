@@ -5,11 +5,52 @@ import {
   CreateSubmissionBodySchema,
   SANDBOX_DEFAULTS,
   type JudgeJobPayload,
+  type JudgeVerdict,
   type SubmissionResponse,
 } from "@leetkob/contracts";
 import { authenticateRequest } from "../../common/auth.js";
 import { ProblemError } from "../../common/problem-error.js";
-import type { SubmissionsRepository } from "./submissions.repository.js";
+import { calculateFinalScore } from "../../domain/grading-rules.js";
+import type { ReviewQueueFindingRecord, SubmissionsRepository } from "./submissions.repository.js";
+
+function buildPublishedGradeSummary(
+  verdict: JudgeVerdict,
+  findings: readonly ReviewQueueFindingRecord[],
+) {
+  const approvedViolations = findings.filter((f) => f.taDecision === "APPROVED_VIOLATION");
+  const seenConstraints = new Set<string>();
+  const publishedDeductions: Array<{
+    constraintCode: string;
+    constraintText: string;
+    deduction: number;
+    evidence: ReviewQueueFindingRecord["evidence"];
+  }> = [];
+
+  for (const f of approvedViolations) {
+    const code = f.constraintCode ?? f.constraintId;
+    if (seenConstraints.has(code)) continue;
+    seenConstraints.add(code);
+    publishedDeductions.push({
+      constraintCode: code,
+      constraintText: f.constraintText ?? "",
+      deduction: f.deduction ?? 0,
+      evidence: f.evidence,
+    });
+  }
+
+  const totalDeduction = Number(
+    publishedDeductions.reduce((sum, item) => sum + item.deduction, 0).toFixed(2),
+  );
+  const finalScore = calculateFinalScore({
+    verdict,
+    confirmedDeductions: publishedDeductions.map((d) => ({
+      constraintId: d.constraintCode,
+      deduction: d.deduction,
+    })),
+  });
+
+  return { publishedDeductions, totalDeduction, finalScore };
+}
 
 export interface JudgeQueueEnqueuer {
   enqueueSubmission(payload: JudgeJobPayload): Promise<void>;
@@ -34,6 +75,7 @@ export function registerSubmissionRoutes(
     clock: () => Date;
     queue: JudgeQueueEnqueuer;
     jwtSecret?: string;
+    passSampleRng?: () => number;
   },
 ): void {
   const authOpts = () => ({ jwtSecret: deps.jwtSecret, now: deps.clock() });
@@ -228,6 +270,16 @@ export function registerSubmissionRoutes(
     }
 
     const submissions = await deps.repo.listSubmissionsByLab(labId, filterStudentId);
+    const publishedFindingsBySub = new Map<string, ReviewQueueFindingRecord[]>();
+    if (lab.publishedAt !== null) {
+      const allFindings = await deps.repo.listReviewQueueByLab(labId);
+      for (const f of allFindings) {
+        const list = publishedFindingsBySub.get(f.submissionId) ?? [];
+        list.push(f);
+        publishedFindingsBySub.set(f.submissionId, list);
+      }
+    }
+
     return reply.status(200).send({
       labId,
       published: lab.publishedAt !== null,
@@ -243,6 +295,9 @@ export function registerSubmissionRoutes(
         judgedAt: s.judgedAt ? s.judgedAt.toISOString() : null,
         passedTests: s.passedTests ?? 0,
         totalTests: s.totalTests ?? 0,
+        ...(lab.publishedAt !== null
+          ? buildPublishedGradeSummary(s.verdict, publishedFindingsBySub.get(s.id) ?? [])
+          : {}),
       })),
     });
   });
@@ -276,8 +331,8 @@ export function registerSubmissionRoutes(
       });
     }
 
+    const lab = await deps.repo.findLabById(sub.labId);
     if (principal.role === "TA") {
-      const lab = await deps.repo.findLabById(sub.labId);
       if (lab && !(await deps.repo.isClassMember(lab.classId, principal.userId, "TA"))) {
         throw new ProblemError({
           status: 403,
@@ -289,11 +344,24 @@ export function registerSubmissionRoutes(
       }
     }
 
+    // Theo Brief Sec. 3, FAQ-12 & PA#4 Criterion 4:
+    // Publish là hành động DUY NHẤT làm khoản trừ điểm hiển thị với sinh viên.
+    const isPublished = lab !== null && lab.publishedAt !== null;
+    const publishedSummary = isPublished
+      ? buildPublishedGradeSummary(
+          sub.verdict,
+          (await deps.repo.listReviewQueueByLab(sub.labId)).filter(
+            (f) => f.submissionId === sub.id,
+          ),
+        )
+      : {};
+
     return reply.status(200).send({
       submissionId: sub.id,
       labId: sub.labId,
       studentId: sub.studentId,
       status: sub.verdict,
+      published: isPublished,
       compileMessage: sub.compileMessage ?? null,
       isCounted: sub.isCounted,
       codeByteLength: sub.codeByteLength,
@@ -301,6 +369,7 @@ export function registerSubmissionRoutes(
       judgedAt: sub.judgedAt ? sub.judgedAt.toISOString() : null,
       passedTests: sub.passedTests ?? 0,
       totalTests: sub.totalTests ?? 0,
+      ...publishedSummary,
     });
   });
 
@@ -345,15 +414,8 @@ export function registerSubmissionRoutes(
       });
     }
 
-    if (now <= lab.dueAt) {
-      throw new ProblemError({
-        status: 409,
-        typeSlug: "cannot-publish-before-deadline",
-        title: "Cannot publish grades before lab deadline",
-        detail: "Lab deadline must pass before grades can be published (FAQ-12).",
-        code: "DEADLINE_NOT_PASSED",
-      });
-    }
+    // Ensure server-side random ceil(10%) pass sample is drawn BEFORE checking pending queue
+    await deps.repo.ensurePassSamplingForLab(labId, deps.passSampleRng);
 
     const pendingCount = await deps.repo.countPendingReviewItems(labId);
     if (pendingCount > 0) {
@@ -363,6 +425,16 @@ export function registerSubmissionRoutes(
         title: "Cannot publish while review queue has unresolved items",
         detail: `There are still ${pendingCount} unresolved review items in the queue (FAQ-09, FAQ-12).`,
         code: "REVIEW_QUEUE_NOT_EMPTY",
+      });
+    }
+
+    if (now <= lab.dueAt) {
+      throw new ProblemError({
+        status: 409,
+        typeSlug: "cannot-publish-before-deadline",
+        title: "Cannot publish grades before lab deadline",
+        detail: "Lab deadline must pass before grades can be published (FAQ-12).",
+        code: "DEADLINE_NOT_PASSED",
       });
     }
 
@@ -415,11 +487,13 @@ export function registerSubmissionRoutes(
       });
     }
 
+    await deps.repo.ensurePassSamplingForLab(labId, deps.passSampleRng);
     const items = await deps.repo.listReviewQueueByLab(labId);
     return reply.status(200).send({
       labId,
       total: items.length,
       pendingCount: items.filter((i) => i.taDecision === "PENDING").length,
+      sampledPassCount: items.filter((i) => i.verdict === "pass" && i.isSampledPass).length,
       items,
     });
   });
