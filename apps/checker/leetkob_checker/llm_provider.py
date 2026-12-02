@@ -93,12 +93,16 @@ class GeminiProvider:
 
     def __init__(self, model_name: str | None = None, api_key: str | None = None) -> None:
         from google import genai
+        from google.genai import types
 
         self.model_name = model_name or os.environ.get("LLM_MODEL", "gemini-3.1-flash-lite")
         resolved_key = api_key or os.environ.get("GEMINI_API_KEY")
         if not resolved_key:
             raise RuntimeError("GEMINI_API_KEY is required when using GeminiProvider.")
-        self._client = genai.Client(api_key=resolved_key)
+        self._client = genai.Client(
+            api_key=resolved_key,
+            http_options=types.HttpOptions(api_version="v1beta"),
+        )
 
     def throttle(self) -> None:
         _limiter().wait()
@@ -129,7 +133,10 @@ class GeminiProvider:
                 system_instruction=SYSTEM_INSTRUCTION,
                 response_mime_type="application/json",
                 response_schema=build_response_model([c.id for c in constraints]),
-                http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)),
+                http_options=types.HttpOptions(
+                    api_version="v1beta",
+                    timeout=int(timeout_seconds * 1000),
+                ),
             ),
         )
         raw_json = response.text or ""
