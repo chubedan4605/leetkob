@@ -52,6 +52,39 @@ By hand: chọn hướng (Redis list, MODEL_OFF enum, dev set tự viết, chặ
 
 ---
 
+## 2026-12-01 / 2026-12-02 — PA#4 R3 (Thanh Phong): Real-Model CI Eval Gate (PR #4), 5 Guardrails G1–G5 (PR #5) & thí nghiệm PR #6
+
+Tool: Claude Code (Claude Opus 5.5).
+Asked for: chuyển CI sang chạy model thật trong job (`Eval gate (real model)`), thêm `CODEOWNERS`, và cài đặt 5 guardrails G1–G5 tách mỗi guardrail thành 1 commit riêng (test-first + mutation check).
+Kept: job `eval-gate` trong `.github/workflows/ci.yml` sinh predictions bằng `secrets.GEMINI_API_KEY` (0 `continue-on-error`, 0 `|| true`, fail-closed cho PR từ fork); retry lỗi transient `429/500/502/503/504` ở commit `6064c4f` sửa PR #4 từ đỏ (Recall 68,8%, 14 `PROVIDER_ERROR`) sang xanh; 5 commit riêng cho G1–G5 (`4dab267`, `6eabb8f`, `cbd25bf`, `afb0daf`, `1aebad4`) kèm bằng chứng mutation check trong `openspec/changes/pa4-eval-guardrails-human-gate/content/apply-report-S2..S6.md`.
+Changed: phát hiện lỗi thật ở G4 (`checker-redis-bridge.ts` gửi `labSpentCostUsd` trong khi worker đọc `labSpentUsd`, khiến per-lab cost cap luôn thấy spend = 0) → sửa khớp trường và bổ sung bộ đếm per-lab trong worker (`afb0daf`); phát hiện G1 dict last-wins bỏ qua duplicate constraint id (`4dab267`) và G2 so khớp evidence với dòng gốc còn comment (`6eabb8f`).
+Rejected: đề xuất guardrail "line-overlap" khi phân tích PR #6 (hạ recall bộ dev từ ~97% xuống ~78%); giữ quy tắc 7 (`0c2cfd9`, `PROMPT_VERSION v1.2.0`) vì lượt CI `46871849508` cho thấy quy tắc 7 làm tụt recall dev xuống 84,4% (4 ca `sort-merge` C2 chuyển `unsure`) → đã `git revert 0c2cfd9` ở `0ebf359` không sửa lịch sử, và thay vì merge PR #6 bị vướng ca `in-place-rotate/ro04::C1`, nhóm chọn bộ 10 ca tự viết sạch `c01–c10` (`154bf0e`, đạt 0 FP, 100% recall, không sửa dữ liệu).
+By hand: kiểm duyệt mutation check cho từng guardrail, đối chiếu artifact CI `46682167398` và `46871849508`.
+
+---
+
+## 2026-12-02 — PA#4 R1 (Nhật Phong): Human Gate (Random `ceil(10%)` Pass Sampling, API Publish Refusal) & 10 Custom Cases
+
+Tool: Antigravity (Gemini 4).
+Asked for: nâng cấp cơ chế lấy mẫu `pass` từ tung đồng xu từng mục sang server-side random `ceil(10%)` (Fisher–Yates + fixed-seed test), chặn `POST /api/v1/labs/:labId/publish` trực tiếp tại API cho 3 kịch bản (TA còn queued/sampled pass, Student, TA lớp khác), chỉ lộ khoản trừ sau khi Publish, và bổ sung 4 ca tự viết (`c07–c10`) phủ đủ `trap`, `injection`, `disguised`.
+Kept: `apps/api/src/domain/pass-sampler.ts` + `pass-sampler.test.ts` (fixed seed chứng minh chọn ngẫu nhiên không lấy phần tử đầu), `ensurePassSamplingForLab` trong `submissions.routes.ts` và `prisma-submissions.repository.ts`, 3 test API trực tiếp trong `review.test.ts` ([PR #8](https://github.com/chubedan4605/leetkob/pull/8)), và 4 ca `c07–c10` (`154bf0e`) nâng `eval/custom_cases/` lên đủ 10 ca (20 cặp, biên dịch & chạy đúng 40/40 test C++17).
+Changed: loại bỏ bước lấy mẫu Bernoulli `Math.random() < 0.1` khi ingest trong `checker-redis-bridge.ts` để tránh mẫu lệch khỏi đúng `ceil(10%)` của cả lab; đưa kiểm tra `pendingCount > 0` lên sau `ensurePassSamplingForLab` ngay tại route Publish.
+Rejected: chỉ ẩn nút Publish ở UI mà không chặn trực tiếp tại HTTP endpoint; lấy các bài `pass` đầu tiên thay vì rút ngẫu nhiên bằng Fisher–Yates.
+By hand: chạy toàn bộ 28 API tests và kiểm thử trực tiếp bằng HTTP request trên server public.
+
+---
+
+## 2026-12-02 — PA#4 R2 (Quang Kan): Held-Out Docker (`v1beta`), `marking.env` (T26), Repeated Runs & EC2 Redeploy
+
+Tool: Antigravity (Gemini 4).
+Asked for: rà soát Anti-Cheat trên CI & `CODEOWNERS`, tạo `marking.env` ngoài git, mô phỏng môi trường chấm Held-Out trong Docker (`--network none` offline tests + gọi model thật tới đúng 1 host), chạy lặp 3 lần đo độ ổn định/chi phí CI, hoàn thiện tài liệu bàn giao và redeploy EC2.
+Kept: khóa `api_version="v1beta"` trong `GeminiProvider` kèm unit test offline `test_llm_provider.py` ([PR #7](https://github.com/chubedan4605/leetkob/pull/7), `c1533d8`), chặn `marking.env` và `out/` trong `.gitignore`/`.dockerignore`/`apps/checker/.dockerignore`, viết `scripts/compare-runs.mjs` đo 3 lượt lặp (Recall `96.9%–100.0%`, Unsure `0.0%–1.9%`, 0 FP, `2/52` đổi do 503/504), chạy offline `pytest` trong container `--network none` (`6.88s`), và chạy Docker held-out thật (`318.14s`, 100% recall, 0 FP).
+Changed: phát hiện lỗi thật khi test `marking.env` dùng key `AQ.*` với `google-genai 3.6.1`: SDK mặc định gọi `v1` bị trả `400 INVALID_ARGUMENT (Developer instruction is not enabled for api version v1)` → ép `api_version="v1beta"` ở cả `Client` lẫn `GenerateContentConfig`; đồng thời ban đầu trợ lý gợi ý thêm fallback `ServerError` ngay trong `llm_provider.py`, nhưng đối chiếu với `pipeline.py` đã có `_call_with_transient_retry` nên bỏ phần nuốt lỗi ở `llm_provider.py` để giữ nguyên log/đếm lỗi retry.
+Rejected: bỏ qua lỗi `400` trên key `AQ.*` chỉ vì CI dùng key `AIza*` vẫn xanh (nếu `marking.env` nộp cho GV là key `AQ.*` sẽ khiến held-out tụt về 0% recall); lưu `marking.env` bên trong repo git; tự ý chọn bừa đội khác để Red-Team khi chưa có phân công của giảng viên.
+By hand: kiểm tra Branch Protection trên `main`, kiểm thử độc lập 10 ca `c01–c10` qua `g++ -std=c++17` trong sandbox + model thật (`100%` recall, `0` FP), và trực tiếp redeploy + test Publish trên EC2.
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
 - **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.

@@ -1,6 +1,6 @@
-# LeeTKOB — Monorepo Base
+# LeeTKOB — C++17 Lab Grading & Constraint Review Platform
 
-Hệ thống chấm bài C++ sau hạn nộp kết hợp **Luật cứng (`tree-sitter-cpp`) + Mô hình LLM (`gemini-3.1-flash-lite`)** soát ràng buộc đề và đề xuất trừ điểm kèm dòng code làm bằng chứng.
+Hệ thống chấm bài C++17 sau hạn nộp kết hợp **Luật cứng AST (`tree-sitter-cpp`) + Mô hình LLM (`gemini-3.1-flash-lite`)** soát ràng buộc đề và đề xuất trừ điểm kèm dòng code làm bằng chứng, bắt buộc qua **Hàng chờ duyệt TA (Human Gate)** trước khi Publish.
 
 Tuân thủ đầy đủ _Class Brief_ và [LeeTKOB FAQ (FAQ-01 → FAQ-14)](https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md).
 
@@ -13,70 +13,154 @@ leetkob/
 ├── packages/
 │   └── contracts/        # Nguồn sự thật chung: Zod DTOs, RFC 9457 Problem Details, Queue Payloads
 ├── apps/
-│   ├── api/              # Core API (Fastify + TypeScript + Prisma + PostgreSQL + SSE Realtime)
-│   ├── judge/            # Judge Worker (TypeScript + isolate 2.x sandbox — KHÔNG DB, KHÔNG LLM Key)
-│   ├── checker/          # Constraint Checker (Python 3.11+ + tree-sitter-cpp + google-genai + CLI)
+│   ├── api/              # Core API (Fastify + TypeScript + Prisma + PostgreSQL + Human Gate)
+│   ├── judge/            # Judge Worker (TypeScript + hardened Docker C++17 sandbox — KHÔNG DB, KHÔNG LLM Key)
+│   ├── checker/          # Constraint Checker (Python 3.11+ + tree-sitter-cpp + google-genai + CLI + Guardrails)
 │   └── web/              # Giao diện Sinh viên & Hàng chờ duyệt TA chống duyệt mù (React + Vite + Tailwind)
-├── docs/
-│   └── contract/         # Đặc tả hợp đồng API chuẩn RFC 9457 (PA#2 Feature I3)
+├── eval/
+│   ├── custom_cases/     # Bộ ca tự viết (trap, injection, disguised)
+│   └── runs/             # Lần chạy lưu trữ từ PA#3
 ├── scripts/
-│   └── eval.mjs          # Bộ chấm Eval Gate (0 trừ oan, Recall >= 90%, Unsure <= 20%)
+│   ├── eval.mjs          # Bộ chấm Eval Gate (0 trừ oan, Recall >= 90%, Unsure <= 20%)
+│   ├── check-dev-set.sh  # Kiểm tra mọi .cpp biên dịch & qua test, labels.jsonl khớp cặp
+│   └── compare-runs.mjs  # So sánh nhiều lần chạy lặp trên cùng commit
 ├── infra/
 │   ├── docker-compose.yml
 │   └── caddy/Caddyfile
-├── AGENTS.md             # Quy tắc 3 mức quyền trợ lý AI & ranh giới bảo mật (PA#2 Feature I1)
+├── PA3.md                # Hồ sơ bàn giao PA#3
+├── PA4.md                # Hồ sơ bàn giao PA#4 (CI Eval Gate, Repeated Runs, Where we stop it, Model Host)
+├── AGENTS.md             # Quy tắc 3 mức quyền trợ lý AI & ranh giới bảo mật
 └── AI-LOG.md             # Nhật ký sử dụng AI của nhóm
 ```
 
 ---
 
-## Phân công theo vai trò (Song song qua `@leetkob/contracts`)
+## Phân công theo vai trò (Nhóm `23120279 - 23120321 - 23120322`)
 
-- **R1 — Lớp, Điểm & Giao diện luồng chính (`apps/api`, `apps/web`):** Xác thực, RBAC theo lớp (FAQ-01), Lab/Constraint lifecycle (FAQ-06, FAQ-07), nộp bài Idempotent trước hạn server (FAQ-02, FAQ-03), Publish transactional (FAQ-12), Khiếu nại 7 ngày (FAQ-13, FAQ-14).
-- **R2 — Judge, Sandbox & Hạ tầng (`apps/judge`, `infra/`, `.github/workflows/`):** Tích hợp `isolate 2.x` cgroup v2 (FAQ-05), bộ test tấn công sandbox (D3), Docker/Caddy deploy, OpenTelemetry & k6 load test 80 bài nộp đồng thời.
-- **R3 — Tính năng LLM, Eval & Hàng chờ duyệt (`apps/checker`, `apps/web`):** Sanitizer giữ nguyên số dòng gốc, luật cứng `tree-sitter-cpp`, gọi `gemini-3.1-flash-lite` qua `google-genai`, Guardrail khớp dòng gốc, CLI xuất JSONL, giao diện duyệt theo nhóm chống duyệt mù.
+- **R1 — Lâm Nhật Phong (`23120321`):** Auth/RBAC theo lớp (FAQ-01), Lab/Submission lifecycle (FAQ-02..07), Human Gate (server-side random `ceil(10%)` pass sampling, API Publish refusal), Review Queue UI & tài liệu bàn giao.
+- **R2 — Nguyễn Lê Quang Kan (`23120279`):** Redis Queue & exactly-once Judge Worker, Docker C++17 sandbox 9+1 chuẩn, CI Quality/Eval/Attack Gate, `CODEOWNERS`, Held-Out Docker verification & `marking.env`.
+- **R3 — Lê Thanh Phong (`23120322`):** Line-preserving C++ sanitizer, `tree-sitter-cpp` hard rules, Gemini structured output & 5 Guardrails (`G1–G5`), CLI `leetkob-check`, Redis checker worker & custom eval suite.
 
 ---
 
-## Khởi chạy nhanh (Quickstart)
+## Cài đặt cục bộ
 
-### 1. Cài đặt TypeScript Workspace
+### 1. TypeScript Workspace
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm db:generate
 ```
 
-### 2. Cài đặt Python Checker (Virtualenv cục bộ)
+### 2. Python Checker (Virtualenv cục bộ)
 
-```powershell
+```bash
+# Linux / macOS
+python3 -m venv apps/checker/.venv
+apps/checker/.venv/bin/pip install -r apps/checker/requirements.txt
+apps/checker/.venv/bin/pip install -e apps/checker
+
 # Windows PowerShell
 python -m venv apps/checker/.venv
 apps/checker/.venv/Scripts/pip install -r apps/checker/requirements.txt
 apps/checker/.venv/Scripts/pip install -e apps/checker
 ```
 
-### 3. Chạy Hạ tầng Local (Postgres, Redis, MinIO)
+---
+
+## Lệnh chấm Offline Checks & Guardrail Tests (PA#4 — Không mạng, `< 15 phút`)
+
+Sau khi đã cài đặt dependencies ở trên, toàn bộ lệnh kiểm thử sau chạy **hoàn toàn không cần mạng** (sử dụng fake provider & in-memory repositories):
 
 ```bash
-cp .env.example .env
-docker compose -f infra/docker-compose.yml up -d postgres redis minio
-```
-
-### 4. Chạy toàn bộ Quality Gate (Giống hệt CI — Feature I2)
-
-```bash
+# 1. TypeScript format, lint, typecheck, unit, contract, Human Gate & idempotency tests
 pnpm format:check
 pnpm lint
 pnpm typecheck
 pnpm test
-apps/checker/.venv/Scripts/python -m pytest apps/checker/tests -v
+
+# 2. Toàn bộ unit tests & 5 Guardrail tests của Checker (G1–G5, fake model, offline)
+apps/checker/.venv/bin/python -m pytest apps/checker/tests -v
+
+# 3. Kiểm tra dataset biên dịch & labels hợp lệ
+bash scripts/check-dev-set.sh apps/checker/dev_set
+bash scripts/check-dev-set.sh eval/custom_cases
+
+# 4. Chạy Checker chế độ tắt model (MODEL_OFF=1, 0 gọi mạng, hard rules only)
+MODEL_OFF=1 apps/checker/.venv/bin/leetkob-check \
+  --dataset apps/checker/dev_set \
+  --output out/dev-model-off.jsonl
+node scripts/eval.mjs \
+  --dataset apps/checker/dev_set \
+  --predictions out/dev-model-off.jsonl \
+  --gate wrongful
+```
+
+---
+
+## Lệnh chấm Held-Out Run trong Docker (PA#4 — `< 30 phút`)
+
+### Model Host duy nhất cho Proxy Allowlist
+
+```text
+generativelanguage.googleapis.com
+```
+
+Container `leetkob-checker` chỉ gửi request HTTPS (`v1beta`) tới đúng duy nhất host **`generativelanguage.googleapis.com`** và không mở bất kỳ kết nối mạng nào khác.
+
+### Biến môi trường trong `marking.env` (nộp riêng ngoài git/zip)
+
+- **Bắt buộc:** `GEMINI_API_KEY=<key-for-held-out-run>`
+- **Tùy chọn (mặc định đã đặt sẵn trong code):**
+  - `LLM_MODEL=gemini-3.1-flash-lite`
+  - `LLM_TIMEOUT_SECONDS=15`
+  - `LLM_MIN_INTERVAL_SECONDS=4.5`
+  - `LLM_TRANSIENT_RETRIES=3`
+  - `LLM_RETRY_BASE_SECONDS=5`
+  - `LAB_MAX_COST_USD=1.00`
+
+### Build & Run Checker Image
+
+```bash
+# 1. Build non-root checker image (UID 10001)
+docker build -t leetkob-checker apps/checker
+
+# 2. Chạy chế độ offline (MODEL_OFF=1, --network none)
+docker run --rm --network none --memory 512m --pids-limit 64 \
+  -e MODEL_OFF=1 \
+  -v "$PWD/apps/checker/dev_set:/data:ro" \
+  -v "$PWD/out:/out" \
+  leetkob-checker --dataset /data --output /out/predictions-offline.jsonl
+
+# 3. Chạy Held-Out với mô hình thật dùng marking.env (nằm ngoài repo)
+docker run --rm --env-file /path/to/marking.env --memory 512m --pids-limit 64 \
+  -v "/path/to/held_out_dataset:/data:ro" \
+  -v "/path/to/out:/out" \
+  leetkob-checker --dataset /data --output /out/predictions.jsonl
+
+# 4. Chấm kết quả với eval.mjs
+node scripts/eval.mjs \
+  --dataset /path/to/held_out_dataset \
+  --predictions /path/to/out/predictions.jsonl
+```
+
+---
+
+## Khởi chạy toàn bộ stack Local / Production (Docker Compose)
+
+```bash
+cp .env.example .env
+# Điền GEMINI_API_KEY, POSTGRES_PASSWORD, REDIS_PASSWORD, REDIS_CHECKER_PASSWORD vào .env
+docker compose -f infra/docker-compose.yml --env-file .env up -d --build
 ```
 
 ---
 
 ## Mô hình LLM & Dự toán chi phí (Proposal Mục 7.2)
 
-- **Mô hình mặc định:** `gemini-3.1-flash-lite` (SDK chính thức `google-genai`), dự phòng `gemini-3.5-flash-lite`.
-- **Chi phí ước tính mỗi lab (80 bài Accepted × 2 ràng buộc ngữ nghĩa):** ~**0,20 USD / lab**.
-- **Giới hạn chi tiêu tài khoản:** **10,00 USD**; giới hạn mỗi lab (`LAB_MAX_COST_USD`): **1,00 USD** (vượt trần tự động chuyển các cặp còn lại sang `unsure` theo FAQ-09).
+- **Mô hình mặc định:** `gemini-3.1-flash-lite` (SDK `google-genai`, endpoint `v1beta` tại `generativelanguage.googleapis.com`).
+- **Đơn giá tham chiếu:** `$0.25 / 1M input tokens`, `$1.50 / 1M output tokens`.
+- **Chi phí thực đo trên dev-set (30 bài nộp Accepted, 52 cặp ràng buộc):** ~**$0.0094–$0.0100 / lần chạy** (~**$0.00033 / bài nộp**).
+- **Dự toán cho 1 lab 80 bài Accepted (× 2 ràng buộc ngữ nghĩa, 1 lần gọi gộp/bài):**
+  `80 bài × (2.500 input tokens × $0.25/1M + 400 output tokens × $1.50/1M) ≈ $0.098 / lab` (biên an toàn có retry ≤ **$0.20 / lab**).
+- **Giới hạn chi tiêu cứng:** mỗi lab `LAB_MAX_COST_USD=1.00`, toàn tiến trình worker `CHECKER_MAX_SPEND_USD=5.00` (vượt trần tự động chuyển toàn bộ cặp còn lại sang `unsure` kèm mã `COST_BUDGET_EXCEEDED` hiển thị rõ cho TA theo FAQ-09).
