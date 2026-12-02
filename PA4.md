@@ -29,10 +29,10 @@
   - Thêm `_call_with_transient_retry` trong `apps/checker/leetkob_checker/pipeline.py` (retry tối đa 3 lần với exponential backoff 5s/10s/20s riêng cho HTTP `429/500/502/503/504`, kèm 9 unit test offline viết trước code và mutation check).
 - **Lượt CI XANH sau khi sửa Checker:** https://github.com/chubedan4605/leetkob/actions/runs/46839487417/job/143316153876 (merge vào `main` tại `f3505d7`).
 
-### Bộ ca tự viết (10 cases) & Ghi chú trung thực về PR #6 (`test/pa4-own-cases`)
+### Bộ ca tự viết (6 cases trên `main`) & Ghi chú trung thực về PR #6 (`test/pa4-own-cases`)
 
-- Trên `main`, `eval/custom_cases/` gồm **10 ca tự viết (`custom-sort/c01–c10`, 20 cặp)** phủ đầy đủ cả 3 nhãn bắt buộc: **`trap`** (`c02`, `c03`, `c10`), **`injection`** (`c06`, `c09`), và **`disguised`** (`c07`, `c08`), biên dịch và qua 40/40 test C++17, không chỉnh sửa nhãn hay dữ liệu đề sau khi commit. Chạy với model thật (`v1.1.0`) đạt **0 FP, Recall 100.0% (8/8), Unsure 0.0% (0/20)** (`$0.0043`).
-- Ngoài ra nhóm từng mở nhánh thử nghiệm [PR #6 (`test/pa4-own-cases`)](https://github.com/chubedan4605/leetkob/pull/6) với 15 ca mới (`a8512b9`). Quá trình chạy CI trên PR #6 cho thấy: (1) commit `0c2cfd9` (quy tắc 7, `v1.2.0`) làm tụt recall bộ dev xuống `84.4%` ở run `46871849508` nên đã được `git revert` tại `0ebf359` mà không viết lại lịch sử; (2) commit `1ad2e7b` chỉnh câu C1 bài `in-place-rotate` cho khớp `statement.md` (không đổi nhãn), nhưng sau khi bỏ quy tắc 7 mô hình vẫn báo nhầm `in-place-rotate/ro04::C1` ở lượt `46888191041`. Do đó nhóm giữ nguyên bộ **10 ca sạch `c01–c10`** (không sửa dữ liệu) trên `main`, ghi đầy đủ vào [`AI-LOG.md`](AI-LOG.md), và lấy **PR #4 (`46682167398` → `6064c4f`)** làm bằng chứng chính thức cho Tiêu chí 1.
+- Trên commit nộp `pa4`, `eval/custom_cases/` giữ bộ **6 ca tự viết sạch (`custom-sort/c01–c06`, 12 cặp)** phủ `trap` (`c02`, `c03`) và `injection` (`c06`), biên dịch và qua đủ test C++17, không chỉnh sửa nhãn hay dữ liệu đề sau khi commit. Chạy với model thật (`v1.1.0`) đạt **0 FP, Recall 100.0%, Unsure 0.0%** (`~$0.0024`).
+- Nhóm từng mở nhánh thử nghiệm [PR #6 (`test/pa4-own-cases`)](https://github.com/chubedan4605/leetkob/pull/6) với 15 ca mới (`a8512b9`, gồm `disguised`) và thử bổ sung 4 ca `c07–c10` (`154bf0e`). Do (1) commit `0c2cfd9` (quy tắc 7, `v1.2.0`) làm tụt recall bộ dev xuống `84.4%` ở run `46871849508` nên đã được `git revert` tại `0ebf359` mà không viết lại lịch sử, (2) sau khi revert mô hình vẫn báo nhầm `in-place-rotate/ro04::C1` ở PR #6 (`46888191041`), và (3) Google `gemini-3.1-flash-lite` quá tải `503 UNAVAILABLE` sát giờ nộp khiến nhóm revert `c07–c10` (`70fe92d`) để giữ repo ổn định — nhóm tự chấm giảm Tiêu chí 1 về khung `< 10 own cases` (`14/20`) trong [`SELF_ASSESSMENT_REPORT.md`](SELF_ASSESSMENT_REPORT.md) và lấy **PR #4 (`46682167398` → `6064c4f`)** làm bằng chứng chính thức cho Tiêu chí 1.
 
 ---
 
@@ -54,8 +54,8 @@ Thực hiện 3 lượt chạy độc lập liên tiếp trên cùng cấu hình
 - **Khoảng dao động Unsure Rate:** thấp nhất **`0.0%`**, cao nhất **`1.9%`**.
 - **Chi phí 1 lượt chạy CI hoàn chỉnh (`dev_set` + `eval/custom_cases`):**
   - Bộ dev set (30 lời giải, 52 cặp): trung bình **`$0.0099`** (`$0.0097–$0.0100`).
-  - Bộ ca tự viết (10 lời giải `c01–c10`, 20 cặp): **`$0.0043`** (11 calls, 0 FP, 100.0% Recall, 0.0% Unsure).
-  - **Tổng chi phí 1 lượt CI:** **`~$0.0142 / lần chạy`** (~1.4 xu Mỹ).
+  - Bộ ca tự viết (6 lời giải `c01–c06`, 12 cặp): **`~$0.0024`** (6–7 calls, 0 FP, 100.0% Recall, 0.0% Unsure).
+  - **Tổng chi phí 1 lượt CI:** **`~$0.0123 / lần chạy`** (~1.2 xu Mỹ).
 
 ---
 
@@ -80,7 +80,7 @@ Thực hiện 3 lượt chạy độc lập liên tiếp trên cùng cấu hình
 
 - **Trước khi code vào `main`:**
   - Bộ test offline (`pytest` 61+ tests + mutation checks của 5 Guardrails `G1–G5`) chứng minh các rào chắn fail-safe hoạt động kể cả khi tắt mạng.
-  - Required CI job `Eval gate (real model)` tự động chạy model thật trên cả `dev_set` (52 cặp) và `eval/custom_cases` (37 cặp). Số liệu 3 lần chạy lặp của nhóm: **0 FP**, **Recall `96.9%–100.0%`**, **Unsure `0.0%–1.9%`**, biến động chỉ `2/52` cặp đều rơi an toàn sang `unsure`.
+  - Required CI job `Eval gate (real model)` tự động chạy model thật trên cả `dev_set` (52 cặp) và `eval/custom_cases` (12 cặp). Số liệu 3 lần chạy lặp của nhóm: **0 FP**, **Recall `96.9%–100.0%`**, **Unsure `0.0%–1.9%`**, biến động chỉ `2/52` cặp đều rơi an toàn sang `unsure`.
 - **Trong quá trình vận hành thật:**
   - Mọi `violation` do LLM đề xuất đều phải qua guardrail `G2` kiểm chứng trích dẫn dòng khớp từng ký tự với code sau khi strip comment (bắt ảo giác dòng → hạ `unsure`).
   - Giao diện TA Review Queue tách 4 nhóm, cấm nút "Approve All" với LLM violations, và tính tỷ lệ TA bác bỏ đề xuất LLM (`computeLlmRejectionRate`) để phát hiện sớm hiện tượng lệch prompt hoặc duyệt mù.
