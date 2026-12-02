@@ -27,4 +27,6 @@ skills-lock.json
 .env
 .env.*
 !.env.example
+marking.env
 *.pem
+out/
