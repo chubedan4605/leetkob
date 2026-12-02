@@ -18,10 +18,15 @@ build/
 .tsbuildinfo
 *.tsbuildinfo
 
-# Environment & secrets (NEVER commit real secrets — I1)
+# Environment & secrets (NEVER commit real secrets — I1 & PA#4 T26)
 .env
 .env.*
 !.env.example
+marking.env
+*.pem
+
+# Local eval & CI output artifacts
+out/
 
 # Test & coverage
 coverage/
