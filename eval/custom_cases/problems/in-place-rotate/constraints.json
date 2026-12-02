@@ -1,7 +1,7 @@
 [
   {
     "id": "C1",
-    "description": "Rotate in place with O(1) extra memory; no auxiliary array or container.",
+    "description": "Rotate in place using O(1) extra memory: no auxiliary array or container besides the array that holds the input.",
     "deduction": 4.0
   },
   {

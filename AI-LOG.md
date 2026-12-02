@@ -63,6 +63,17 @@ By hand: duyệt hướng sửa; kết quả mô hình thật chỉ xác nhận 
 
 ---
 
+## 2026-12-02 — PA#4: sửa câu C1 của ca tự viết `in-place-rotate` cho khớp đề
+
+Tool: Claude Code (Claude Opus 5.5).
+Asked for: tìm vì sao CI 46861161153 (sau commit `0c2cfd9`) vẫn báo nhầm `in-place-rotate/ro04::C1`, rồi sửa.
+Kept: câu C1 trong `constraints.json` viết lại đúng như yêu cầu trong `statement.md`: "Rotate in place using O(1) extra memory: no auxiliary array or container besides the array that holds the input." Nhãn và lời giải giữ nguyên.
+Changed: lần chạy thật thứ hai cho thấy mô hình dẫn cả dòng `std::vector<int> a(n);` (mảng chứa input) làm bằng chứng. Câu C1 cũ thiếu vế "besides the array that holds the input" mà đề có, nên đọc theo chữ thì mảng input cũng là "container". Chạy thử cục bộ chỉ bài này (mô hình thật, 20 lần gọi, ~0,008 USD, `PROMPT_VERSION` v1.2.0, mỗi cách 2 lần): câu cũ → `ro04::C1` báo nhầm 2/2 (lý do mô hình: "uses std::vector as an auxiliary container"); câu theo đề → `ro04::C1` pass 2/2, `ro02`/`ro03` vẫn violation 2/2, `ro01`/`ro05` pass 2/2. Đây là sửa dữ liệu ca sau khi thấy đỏ: lý do là câu ràng buộc mâu thuẫn với đề của chính bài đó, không phải để làm dễ cho checker.
+Rejected: đổi nhãn `ro04::C1`; nới quy tắc trong prompt thêm lần nữa (`0c2cfd9` một mình không sửa được ca này, giữ lại vì không làm tụt bộ dev).
+By hand: duyệt việc sửa câu ràng buộc; tự đặt key chạy thử vào `marking.env` ngoài git.
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
 - **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc trong `constraints.json` (ràng buộc ngữ nghĩa để chấm; ràng buộc luật cứng chỉ làm ngữ cảnh, không cho mô hình chấm), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
