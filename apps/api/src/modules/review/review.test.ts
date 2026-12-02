@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ProblemDetailsSchema } from "@leetkob/contracts";
 import { buildApp } from "../../app.js";
+import { createSeededRng } from "../../domain/pass-sampler.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import { DEMO_ACCOUNTS, DEMO_CLASSES, seedInMemoryDemoAccounts } from "../auth/test-accounts.js";
 import { InMemorySubmissionsRepository } from "../submissions/submissions.repository.js";
@@ -169,5 +170,292 @@ describe("PA#3 T10 — TA Review Queue Decisions, Unsure Evidence Rule & Publish
       headers: { authorization: `Bearer ${ta1Token}` },
     });
     expect(pubOk.statusCode).toBe(200);
+  });
+
+  it("samples random ceil(10%) of pass verdicts with a fixed seed (not first ones) and blocks Publish until reviewed (PA#4 Criterion 4)", async () => {
+    const lab = await repo.createLab({
+      classId: DEMO_CLASSES.CLASS_A.id,
+      title: "sort-merge-sampling",
+      statementMd: "Implement merge sort.",
+      opensAt: new Date("2026-11-28T00:00:00.000Z"),
+      dueAt: new Date("2026-11-30T23:59:59.000Z"),
+      cpuTimeLimitSeconds: 1,
+      memoryLimitMb: 256,
+      testCases: [{ orderIndex: 0, input: "1\n1\n", expectedOutput: "1\n", isSample: true }],
+      constraints: [
+        {
+          code: "C1",
+          type: "SEMANTIC",
+          description: "Sort with a merge sort you wrote yourself.",
+          deduction: 4,
+        },
+      ],
+    });
+
+    const submissionIds: string[] = [];
+    for (let i = 0; i < 21; i++) {
+      const sub = await repo.createCountedSubmission({
+        labId: lab.id,
+        studentId: DEMO_ACCOUNTS[3].id,
+        idempotencyKey: `22222222-2222-4222-8222-${String(i + 1).padStart(12, "0")}`,
+        sourceCode: `// submission ${i + 1}\nint main() { return 0; }\n`,
+        codeSha256: `sha-${i + 1}`,
+        codeByteLength: 40,
+        receivedAt: new Date(Date.UTC(2026, 10, 29, 10, i, 0)),
+      });
+      submissionIds.push(sub.id);
+      await repo.saveReviewQueueFindings([
+        {
+          labId: lab.id,
+          submissionId: sub.id,
+          studentId: sub.studentId,
+          constraintId: "C1",
+          source: "LLM",
+          verdict: "pass",
+          evidence: [],
+          reason: "Valid merge sort implementation.",
+          model: "gemini-3.1-flash-lite",
+          promptVersion: "v1",
+          isSampledPass: false,
+          taDecision: "APPROVED_PASS",
+        },
+      ]);
+    }
+
+    const app = await buildApp({
+      authRepo,
+      repo,
+      clock: () => now,
+      jwtSecret: JWT_SECRET,
+      passSampleRng: createSeededRng(20261202),
+    });
+    const ta1Token = await login(app, DEMO_ACCOUNTS[1].email, DEMO_ACCOUNTS[1].password);
+
+    // Trigger review queue -> server draws random ceil(21 * 0.1) = 3 pass verdicts
+    const queueRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/labs/${lab.id}/review-queue`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(queueRes.statusCode).toBe(200);
+    const queue = queueRes.json() as {
+      pendingCount: number;
+      sampledPassCount: number;
+      items: Array<{
+        id: string;
+        submissionId: string;
+        isSampledPass: boolean;
+        taDecision: string;
+      }>;
+    };
+
+    const sampledItems = queue.items.filter((item) => item.isSampledPass);
+    expect(queue.sampledPassCount).toBe(3);
+    expect(sampledItems).toHaveLength(3);
+    expect(queue.pendingCount).toBe(3);
+
+    // Sampled passes MUST NOT simply be the first 3 submissions
+    const sampledSubIds = sampledItems.map((item) => item.submissionId).sort();
+    const firstThreeSubIds = submissionIds.slice(0, 3).sort();
+    expect(sampledSubIds).not.toEqual(firstThreeSubIds);
+
+    // Direct Publish MUST be refused while sampled pass verdicts remain unreviewed
+    const blockedPub = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(blockedPub.statusCode).toBe(409);
+    expect(ProblemDetailsSchema.parse(blockedPub.json()).code).toBe("REVIEW_QUEUE_NOT_EMPTY");
+
+    // Once TA approves all 3 sampled passes, Publish succeeds
+    for (const sampled of sampledItems) {
+      const dec = await app.inject({
+        method: "POST",
+        url: `/api/v1/findings/${sampled.id}/decision`,
+        headers: { authorization: `Bearer ${ta1Token}` },
+        payload: { decision: "APPROVED_PASS" },
+      });
+      expect(dec.statusCode).toBe(200);
+    }
+
+    const okPub = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(okPub.statusCode).toBe(200);
+  });
+
+  it("refuses direct Publish requests for TA with pending reviews, Student, and TA of another class, and reveals deductions ONLY after Publish (PA#4 Criterion 4)", async () => {
+    const lab = await repo.createLab({
+      classId: DEMO_CLASSES.CLASS_A.id,
+      title: "sort-merge-publish-gate",
+      statementMd: "Implement merge sort.",
+      opensAt: new Date("2026-11-28T00:00:00.000Z"),
+      dueAt: new Date("2026-12-05T23:59:59.000Z"), // Still before dueAt!
+      cpuTimeLimitSeconds: 1,
+      memoryLimitMb: 256,
+      testCases: [{ orderIndex: 0, input: "1\n1\n", expectedOutput: "1\n", isSample: true }],
+      constraints: [
+        {
+          code: "C1",
+          type: "FORBIDDEN_LIST",
+          description: "Do not call `std::sort`.",
+          deduction: 3,
+        },
+        {
+          code: "C2",
+          type: "SEMANTIC",
+          description: "Sort with a merge sort you wrote yourself.",
+          deduction: 4,
+        },
+      ],
+    });
+
+    const sub = await repo.createCountedSubmission({
+      labId: lab.id,
+      studentId: DEMO_ACCOUNTS[3].id,
+      idempotencyKey: "33333333-3333-4333-8333-333333333333",
+      sourceCode: "#include <algorithm>\nint main() { std::sort(a, a+n); }\n",
+      codeSha256: "sha-pub-gate",
+      codeByteLength: 55,
+      receivedAt: new Date("2026-11-29T10:00:00.000Z"),
+    });
+    await repo.saveJudgeResultOnce({
+      submissionId: sub.id,
+      labId: lab.id,
+      overallVerdict: "AC",
+      testResults: [
+        {
+          testCaseId: lab.testCases![0]!.testCaseId,
+          orderIndex: 0,
+          verdict: "AC",
+          cpuTimeMs: 5,
+          memoryKb: 1024,
+        },
+      ],
+      completedAt: new Date("2026-11-29T10:00:02.000Z").toISOString(),
+    });
+
+    const [c1Finding, c2Finding] = await repo.saveReviewQueueFindings([
+      {
+        labId: lab.id,
+        submissionId: sub.id,
+        studentId: sub.studentId,
+        constraintId: "C1",
+        source: "HARD_RULE",
+        verdict: "violation",
+        evidence: [{ line: 2, text: "int main() { std::sort(a, a+n); }" }],
+        reason: "Direct call to std::sort.",
+        model: "hard-rule",
+        promptVersion: "v1",
+        isSampledPass: false,
+        taDecision: "PENDING",
+      },
+      {
+        labId: lab.id,
+        submissionId: sub.id,
+        studentId: sub.studentId,
+        constraintId: "C2",
+        source: "LLM",
+        verdict: "violation",
+        evidence: [{ line: 2, text: "int main() { std::sort(a, a+n); }" }],
+        reason: "Did not implement merge sort.",
+        model: "gemini-3.1-flash-lite",
+        promptVersion: "v1",
+        isSampledPass: false,
+        taDecision: "PENDING",
+      },
+    ]);
+
+    const app = await buildApp({ authRepo, repo, clock: () => now, jwtSecret: JWT_SECRET });
+    const ta1Token = await login(app, DEMO_ACCOUNTS[1].email, DEMO_ACCOUNTS[1].password);
+    const ta2Token = await login(app, DEMO_ACCOUNTS[2].email, DEMO_ACCOUNTS[2].password);
+    const studentToken = await login(app, DEMO_ACCOUNTS[3].email, DEMO_ACCOUNTS[3].password);
+
+    // Direct request 1: TA of class while reviews pending (even before dueAt) -> 409 REVIEW_QUEUE_NOT_EMPTY
+    const pubPending = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(pubPending.statusCode).toBe(409);
+    expect(ProblemDetailsSchema.parse(pubPending.json()).code).toBe("REVIEW_QUEUE_NOT_EMPTY");
+
+    // Direct request 2: Student -> 403 FORBIDDEN_ROLE
+    const pubStudent = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(pubStudent.statusCode).toBe(403);
+    expect(ProblemDetailsSchema.parse(pubStudent.json()).code).toBe("FORBIDDEN_ROLE");
+
+    // Direct request 3: TA of another class -> 403 NOT_CLASS_TA
+    const pubOtherTa = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta2Token}` },
+    });
+    expect(pubOtherTa.statusCode).toBe(403);
+    expect(ProblemDetailsSchema.parse(pubOtherTa.json()).code).toBe("NOT_CLASS_TA");
+
+    // TA approves C1 (-3) and rejects C2 (no deduction)
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/findings/${c1Finding!.id}/decision`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+      payload: { decision: "APPROVED_VIOLATION" },
+    });
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/findings/${c2Finding!.id}/decision`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+      payload: { decision: "REJECTED" },
+    });
+
+    // BEFORE Publish: student MUST NOT see deductions or final score
+    const beforeSubRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/submissions/${sub.id}`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(beforeSubRes.statusCode).toBe(200);
+    const beforeBody = beforeSubRes.json() as Record<string, unknown>;
+    expect(beforeBody).not.toHaveProperty("publishedDeductions");
+    expect(beforeBody).not.toHaveProperty("finalScore");
+    expect(beforeBody).not.toHaveProperty("deduction");
+
+    // Advance clock past dueAt, refresh tokens, and Publish -> 200 OK
+    now = new Date("2026-12-06T00:00:00.000Z");
+    const freshTa1Token = await login(app, DEMO_ACCOUNTS[1].email, DEMO_ACCOUNTS[1].password);
+    const freshStudentToken = await login(app, DEMO_ACCOUNTS[3].email, DEMO_ACCOUNTS[3].password);
+    const pubOk = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${freshTa1Token}` },
+    });
+    expect(pubOk.statusCode).toBe(200);
+
+    // AFTER Publish: student NOW sees ONLY TA-approved deductions and final score (10 - 3 = 7)
+    const afterSubRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/submissions/${sub.id}`,
+      headers: { authorization: `Bearer ${freshStudentToken}` },
+    });
+    expect(afterSubRes.statusCode).toBe(200);
+    const afterBody = afterSubRes.json() as {
+      published: boolean;
+      finalScore: number;
+      totalDeduction: number;
+      publishedDeductions: Array<{ constraintCode: string; deduction: number }>;
+    };
+    expect(afterBody.published).toBe(true);
+    expect(afterBody.totalDeduction).toBe(3);
+    expect(afterBody.finalScore).toBe(7);
+    expect(afterBody.publishedDeductions).toHaveLength(1);
+    expect(afterBody.publishedDeductions[0]?.constraintCode).toBe("C1");
+    expect(afterBody.publishedDeductions[0]?.deduction).toBe(3);
   });
 });
