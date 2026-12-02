@@ -40,6 +40,7 @@ class CheckerJob(BaseModel):
     source_code: str = Field(alias="sourceCode")
     constraints: list[JobConstraint] = Field(min_length=1)
     lab_spent_usd: float = Field(ge=0, alias="labSpentUsd")
+    lab_max_cost_usd: float | None = Field(default=None, gt=0, alias="labMaxCostUsd")
 
 
 class CheckerResultItem(BaseModel):

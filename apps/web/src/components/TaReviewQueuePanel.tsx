@@ -13,6 +13,7 @@ import {
   computeLlmRejectionRate,
   groupReviewQueue,
   type ReviewQueueItem,
+  unsureReasonLabel,
 } from "../queue-logic.js";
 
 interface TaReviewQueuePanelProps {
@@ -667,7 +668,7 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
                             {item.constraintCode} (-{item.deduction}đ)
                           </span>
                           <span className="font-mono-code rounded bg-[var(--verdict-tle-bg)] px-2 py-0.5 text-[11px] text-[var(--verdict-tle)]">
-                            {item.unsureReason ?? "MODEL_RETURNED_UNSURE"}
+                            {unsureReasonLabel(item.unsureReason)}
                           </span>
                           <span className={`rounded px-2 py-0.5 font-medium ${dec.cls}`}>
                             {dec.label}

@@ -182,7 +182,7 @@ export function createAcceptedToRedisCheckerConsumer(deps: {
           description: c.description,
           deduction: c.deduction,
         })),
-        labSpentCostUsd: lab.spentCostUsd ?? 0,
+        labSpentUsd: lab.spentCostUsd ?? 0,
         labMaxCostUsd: lab.maxCostUsd ?? Number(process.env.LAB_MAX_COST_USD ?? 1.0),
         enqueuedAt: clock().toISOString(),
       });

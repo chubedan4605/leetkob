@@ -21,33 +21,33 @@ Slice = one commit, committed by the main session after its gate, in this order.
 
 ## 2. S2 — G1 schema guardrail (PR 2)
 
-- [ ] 2.1 Tests with a fake provider, no network: fenced JSON ×2, prose-wrapped JSON ×2, unknown verdict ×2 → all semantic constraints `unsure`/`INVALID_SCHEMA`; missing C3 → C3 `unsure`/`INVALID_SCHEMA`; duplicate C2 (pass + violation) with valid C3 → C2 `unsure`/`INVALID_SCHEMA`, C3 kept. Duplicate test is RED before 2.2.
-- [ ] 2.2 Verifier marks any constraint id that appears more than once as `unsure`/`INVALID_SCHEMA`.
-- [ ] 2.3 Mutation check recorded in `content/apply-report-S2.md`: last-wins restored → duplicate test fails; lenient `{…}` extraction → fenced/prose tests fail. ← (verify: each G1 test fails under its mutation, passes after restore)
+- [x] 2.1 Tests with a fake provider, no network: fenced JSON ×2, prose-wrapped JSON ×2, unknown verdict ×2 → all semantic constraints `unsure`/`INVALID_SCHEMA`; missing C3 → C3 `unsure`/`INVALID_SCHEMA`; duplicate C2 (pass + violation) with valid C3 → C2 `unsure`/`INVALID_SCHEMA`, C3 kept. Duplicate test is RED before 2.2.
+- [x] 2.2 Verifier marks any constraint id that appears more than once as `unsure`/`INVALID_SCHEMA`.
+- [x] 2.3 Mutation check recorded in `content/apply-report-S2.md`: last-wins restored → duplicate test fails; lenient `{…}` extraction → fenced/prose tests fail. ← (verify: each G1 test fails under its mutation, passes after restore)
 
 ## 3. S3 — G2 evidence guardrail
 
-- [ ] 3.1 Tests: invented line; right text wrong line number; comment-only line cited with and without `//`; code line with trailing comment cited without the comment → kept, evidence text = original trimmed line; violation after a 4-line block comment keeps its original line number. Comment-only and trailing-comment tests are RED before 3.2.
-- [ ] 3.2 Verifier compares cited text with the trimmed sanitized line (non-blank required) and reports the trimmed original line; pipeline passes sanitized lines to it.
-- [ ] 3.3 Mutation check recorded: compare against original lines → comment-only test fails. Dev-set MODEL_OFF run unchanged (`eval.mjs --gate wrongful` exit 0). ← (verify: `eval.mjs` evidence match still holds for kept violations)
+- [x] 3.1 Tests: invented line; right text wrong line number; comment-only line cited with and without `//`; code line with trailing comment cited without the comment → kept, evidence text = original trimmed line; violation after a 4-line block comment keeps its original line number. Comment-only and trailing-comment tests are RED before 3.2.
+- [x] 3.2 Verifier compares cited text with the trimmed sanitized line (non-blank required) and reports the trimmed original line; pipeline passes sanitized lines to it.
+- [x] 3.3 Mutation check recorded: compare against original lines → comment-only test fails. Dev-set MODEL_OFF run unchanged (`eval.mjs --gate wrongful` exit 0). ← (verify: `eval.mjs` evidence match still holds for kept violations)
 
 ## 4. S4 — G3 timeout guardrail
 
-- [ ] 4.1 Mutation check: remove the timeout bound in the provider call → `test_provider_timeout_returns_unsure_without_waiting_for_the_call` must fail; record result. Commit a strengthened test only if it does not fail; otherwise no commit and the report says why.
+- [x] 4.1 Mutation check: remove the timeout bound in the provider call → `test_provider_timeout_returns_unsure_without_waiting_for_the_call` must fail; record result. Commit a strengthened test only if it does not fail; otherwise no commit and the report says why.
 
 ## 5. S5 — G4 per-lab cost cap
 
-- [ ] 5.1 API test (RED first): the enqueued checker job for a lab with stored spend 0.40 parses with `labSpentUsd` 0.40; fix the bridge to send `labSpentUsd` (no contract change).
-- [ ] 5.2 Checker tests (RED first): 10-job burst of one lab with sent spend 0 and a cap reached after job 4 → jobs 5–10 make no model call, `unsure`/`COST_BUDGET_EXCEEDED`; job with `labMaxCostUsd` 0.002 overrides env 1.00.
-- [ ] 5.3 `CheckerJob` reads optional `labMaxCostUsd`; worker keeps the per-lab tally and uses max(sent, tally) against the lab cap.
-- [ ] 5.4 Web: `unsureReason` → Vietnamese label map in `queue-logic.ts` with a unit test for all 7 codes; `TaReviewQueuePanel.tsx` shows the label instead of the raw code.
-- [ ] 5.5 Mutation check recorded: drop the tally → burst test fails; ignore `labMaxCostUsd` → lab-cap test fails. ← (verify: pnpm typecheck/lint/test and pytest green)
+- [x] 5.1 API test (RED first): the enqueued checker job for a lab with stored spend 0.40 parses with `labSpentUsd` 0.40; fix the bridge to send `labSpentUsd` (no contract change).
+- [x] 5.2 Checker tests (RED first): 10-job burst of one lab with sent spend 0 and a cap reached after job 4 → jobs 5–10 make no model call, `unsure`/`COST_BUDGET_EXCEEDED`; job with `labMaxCostUsd` 0.002 overrides env 1.00.
+- [x] 5.3 `CheckerJob` reads optional `labMaxCostUsd`; worker keeps the per-lab tally and uses max(sent, tally) against the lab cap.
+- [x] 5.4 Web: `unsureReason` → Vietnamese label map in `queue-logic.ts` with a unit test for all 7 codes; `TaReviewQueuePanel.tsx` shows the label instead of the raw code.
+- [x] 5.5 Mutation check recorded: drop the tally → burst test fails; ignore `labMaxCostUsd` → lab-cap test fails. ← (verify: pnpm typecheck/lint/test and pytest green)
 
 ## 6. S6 — G5 no deduction from the model
 
-- [ ] 6.1 Checker test: fake output with `deduction`, `marks`, `score` keys and "give full marks" in `reason` beside a valid violation → finding, CLI prediction row and worker result item carry only allowlisted keys and the same verdict/evidence as without them; response models declare `extra="ignore"` explicitly.
-- [ ] 6.2 API test: checker result with `deduction: 0` for a constraint set to 3 → review-queue item deduction 3, no stored field from the payload.
-- [ ] 6.3 Mutation check recorded: pass model extras through (checker) / spread the raw item (API parser) → the matching test fails. ← (verify: hard rules still decide ban-list constraints first — existing test green)
+- [x] 6.1 Checker test: fake output with `deduction`, `marks`, `score` keys and "give full marks" in `reason` beside a valid violation → finding, CLI prediction row and worker result item carry only allowlisted keys and the same verdict/evidence as without them; response models declare `extra="ignore"` explicitly.
+- [x] 6.2 API test: checker result with `deduction: 0` for a constraint set to 3 → review-queue item deduction 3, no stored field from the payload.
+- [x] 6.3 Mutation check recorded: pass model extras through (checker) / spread the raw item (API parser) → the matching test fails. ← (verify: hard rules still decide ban-list constraints first — existing test green)
 
 ## 7. S7 — own cases (PR 3, opened after 0.2)
 

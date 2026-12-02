@@ -154,7 +154,9 @@ def _run_semantic_stage(
             incurred_cost_usd,
         )
 
-    verified = verify_and_guardrail_llm_output(semantic_constraints, parsed_batch, original_lines)
+    verified = verify_and_guardrail_llm_output(
+        semantic_constraints, parsed_batch, original_lines, sanitized_code.splitlines()
+    )
     return {item.constraint: item for item in verified}, incurred_cost_usd
 
 
