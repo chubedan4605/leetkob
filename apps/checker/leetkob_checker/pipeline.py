@@ -106,6 +106,7 @@ def _run_semantic_stage(
     sanitized_code: str,
     original_lines: list[str],
     timeout_seconds: float,
+    hard_rule_constraints: list[ConstraintSpec],
 ) -> tuple[dict[str, CheckedFinding], float]:
     incurred_cost_usd = 0.0
     try:
@@ -124,6 +125,7 @@ def _run_semantic_stage(
                 constraints=semantic_constraints,
                 sanitized_code=sanitized_code,
                 original_lines=original_lines,
+                hard_rule_constraints=hard_rule_constraints,
             )
         except FuturesTimeoutError:
             return (
@@ -235,6 +237,7 @@ def check_submission_constraints(
                 sanitized_code,
                 original_lines,
                 timeout_seconds,
+                hard_constraints,
             )
             findings_by_id.update(semantic_findings)
 

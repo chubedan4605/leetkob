@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from leetkob_checker.llm_provider import SemanticLLMProvider
 from leetkob_checker.schemas import ConstraintSpec
 from leetkob_checker.worker import HardCostCapTracker, process_checker_job_payload
@@ -20,6 +22,7 @@ class CountingProvider(SemanticLLMProvider):
         sanitized_code: str,
         original_lines: list[str],
         timeout_seconds: float,
+        hard_rule_constraints: Sequence[ConstraintSpec] = (),
     ) -> tuple[str, float]:
         self.calls += 1
         items = ",".join(

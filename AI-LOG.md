@@ -52,9 +52,20 @@ By hand: chọn hướng (Redis list, MODEL_OFF enum, dev set tự viết, chặ
 
 ---
 
+## 2026-12-02 — PA#4: mô hình chấm từng ràng buộc độc lập (sửa trừ oan ở bộ ca tự viết)
+
+Tool: Claude Code (Claude Opus 5.5).
+Asked for: đọc artifact CI `eval-gate-46850684357` (bộ ca tự viết đỏ: 1 false positive ở `in-place-rotate/ro04::C1`) và sửa checker để cổng eval xanh lại.
+Kept: prompt liệt kê các ràng buộc đã được luật cứng kiểm (`## Already Checked by Deterministic Rules`, lấy tự động từ `constraints.json`, không theo tên bài) và quy tắc 7 trong `SYSTEM_INSTRUCTION`: chấm mỗi ràng buộc theo đúng nội dung của nó, một lời gọi bị ràng buộc khác cấm chỉ là bằng chứng khi chính nó phạm yêu cầu đang chấm; nâng `PROMPT_VERSION` lên v1.2.0; 5 test offline (`test_prompt_constraint_independence.py`) viết trước code.
+Changed: đề xuất ban đầu là guardrail tất định "vi phạm mà bằng chứng chỉ là dòng luật cứng của ràng buộc khác bắt → `unsure`"; đối chiếu với nhãn cho thấy nó hạ cả vi phạm thật (dev: `binary-search` C2 s02/s04, `sort-merge` C2 s01/s04/s05/s13; tự viết: `custom-sort/c04`, `count-inversions/ci02`, `ci05`), recall dev sẽ rơi khoảng 96,9% → 78% → bỏ.
+Rejected: sửa nhãn `ro04::C1` (nhãn đúng: `std::rotate` xoay tại chỗ, bộ nhớ phụ O(1)); luật riêng cho `std::rotate` hoặc theo tên bài (cấm trong AGENTS.md).
+By hand: duyệt hướng sửa; kết quả mô hình thật chỉ xác nhận được qua cổng eval trên CI (key nằm trong GitHub Secrets).
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
-- **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
+- **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc trong `constraints.json` (ràng buộc ngữ nghĩa để chấm; ràng buộc luật cứng chỉ làm ngữ cảnh, không cho mô hình chấm), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
 - **Vì sao chấp nhận được:** sinh viên được thông báo rõ ngay tại màn hình nộp bài (theo FAQ-06); mọi thông tin định danh cá nhân (PII) và comment tự do đã bị loại bỏ trước khi rời hệ thống.
 - **Mô hình không quyết định kết quả cuối:** các ràng buộc danh sách cấm (`Do not use` / `Do not call`) do luật cứng `tree-sitter-cpp` quyết mà không gọi mô hình; đầu ra mô hình chỉ gồm `pass` / `violation` / `unsure` kèm bằng chứng (không có điểm số); mọi đề xuất phải qua bước kiểm tra khớp dòng gốc và do **TA duyệt trước khi Publish** (FAQ-09, FAQ-11, FAQ-12).
 - **Kiểm soát rủi ro:** bọc mã nguồn trong thẻ dữ liệu chống prompt injection, ép JSON Schema kèm retry tối đa 1 lần, đối chiếu bằng chứng từng dòng với code gốc (lệch → `unsure`), giới hạn timeout mỗi lần gọi và trần chi phí cho từng lab (vượt → `unsure`).
