@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 from collections import Counter
@@ -14,6 +15,29 @@ from .pipeline import check_submission_constraints
 from .schemas import ConstraintSpec, EvalPredictionRow
 
 
+class _CountingProvider:
+    """Delegates to the real provider and counts every attempted model call (retries included)."""
+
+    def __init__(
+        self, inner: SemanticLLMProvider, counter: list[int], errors: Counter[str]
+    ) -> None:
+        self._inner = inner
+        self._counter = counter
+        self._errors = errors
+
+    def evaluate_semantic_constraints(self, **kwargs):
+        self._counter.append(1)
+        try:
+            return self._inner.evaluate_semantic_constraints(**kwargs)
+        except Exception as exc:
+            code = getattr(exc, "code", None)
+            self._errors[str(code) if code is not None else type(exc).__name__] += 1
+            raise
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
 def run_dataset_cli(
     dataset_dir: Path,
     output_path: Path,
@@ -22,12 +46,18 @@ def run_dataset_cli(
     """
     Reads ONLY `problems/<prob>/statement.md`, `problems/<prob>/constraints.json`,
     and `solutions/<prob>/<sol>.cpp` and writes JSONL in the `eval.mjs` format.
-    Total cost and a count per unsure reason go to stderr.
+    Total cost, model call count and a count per unsure reason go to stderr.
     """
     problems_root = dataset_dir / "problems"
     solutions_root = dataset_dir / "solutions"
     timeout_seconds = float(os.environ.get("LLM_TIMEOUT_SECONDS", "15"))
     lab_max_cost_usd = float(os.environ.get("LAB_MAX_COST_USD", "1.0"))
+
+    model_calls: list[int] = []
+    provider_errors: Counter[str] = Counter()
+
+    def counting_factory() -> SemanticLLMProvider:
+        return _CountingProvider(provider_factory(), model_calls, provider_errors)  # type: ignore[return-value]
 
     rows: list[str] = []
     unsure_reasons: Counter[str] = Counter()
@@ -49,7 +79,7 @@ def run_dataset_cli(
                 statement_md=statement_md,
                 constraints=constraints,
                 source_code=source_code,
-                provider_factory=provider_factory,
+                provider_factory=counting_factory,
                 timeout_seconds=timeout_seconds,
                 lab_spent_usd=spent_usd,
                 lab_max_cost_usd=lab_max_cost_usd,
@@ -70,8 +100,11 @@ def run_dataset_cli(
     output_path.write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
 
     print(f"[leetkob-checker] Total model cost: ${spent_usd:.4f}", file=sys.stderr)
+    print(f"[leetkob-checker] Model calls: {len(model_calls)}", file=sys.stderr)
     for reason, count in sorted(unsure_reasons.items()):
         print(f"[leetkob-checker] unsure {reason}: {count}", file=sys.stderr)
+    summary = " ".join(f"{k}={v}" for k, v in sorted(provider_errors.items())) or "none"
+    print(f"[leetkob-checker] Provider errors: {summary}", file=sys.stderr)
     return len(rows)
 
 
@@ -137,6 +170,10 @@ def main() -> None:
         help="Optional provider selector kept for backward compatibility (MODEL_OFF=1 disables LLM)",
     )
     args = parser.parse_args()
+    # No-op when the host already configured logging; provider-error lines go to stderr only.
+    logging.basicConfig(
+        stream=sys.stderr, level=logging.INFO, format="[leetkob-checker] %(message)s"
+    )
 
     if args.check_one_stdin:
         run_single_submission_stdin()
