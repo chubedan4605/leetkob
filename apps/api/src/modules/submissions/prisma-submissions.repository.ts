@@ -5,6 +5,7 @@ import type {
   JudgeTestCaseVerdict,
   TaDecision,
 } from "@leetkob/contracts";
+import { selectRandomPassSample } from "../../domain/pass-sampler.js";
 import type {
   CheckRunRecordInput,
   CreateLabInput,
@@ -636,6 +637,40 @@ export class PrismaSubmissionsRepository implements SubmissionsRepository {
     return this.prisma.finding.count({
       where: { submission: { labId }, taDecision: "PENDING" },
     });
+  }
+
+  /**
+   * Theo Brief Sec. 3, FAQ-10 & PA#4 Criterion 4:
+   * Đảm bảo đúng ceil(10%) các verdict `pass` của lab được server chọn ngẫu nhiên
+   * vào hàng chờ duyệt TA (`isSampledPass = true`, `taDecision = "PENDING"`).
+   */
+  async ensurePassSamplingForLab(labId: string, rng?: () => number): Promise<string[]> {
+    const passRows = await this.prisma.finding.findMany({
+      where: { submission: { labId }, verdict: "pass" },
+      select: { id: true, isSampledPass: true },
+      orderBy: { id: "asc" },
+    });
+
+    const alreadySampledCount = passRows.filter((r) => r.isSampledPass).length;
+    const unsampledPassIds = passRows.filter((r) => !r.isSampledPass).map((r) => r.id);
+
+    const newlySampledIds = selectRandomPassSample({
+      unsampledPassIds,
+      alreadySampledCount,
+      totalPassCount: passRows.length,
+      rng,
+    });
+
+    if (newlySampledIds.length === 0) {
+      return [];
+    }
+
+    await this.prisma.finding.updateMany({
+      where: { id: { in: newlySampledIds }, isSampledPass: false },
+      data: { isSampledPass: true, taDecision: "PENDING" },
+    });
+
+    return newlySampledIds;
   }
 
   async markLabPublished(labId: string, publishedAt: Date): Promise<{ alreadyPublished: boolean }> {
