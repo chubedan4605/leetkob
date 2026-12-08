@@ -85,6 +85,17 @@ By hand: kiểm tra Branch Protection trên `main`, kiểm thử độc lập 10
 
 ---
 
+## 2026-12-08 / 2026-12-09 — PA#4 Tiêu chí 5: Red-Team Report trên đội mục tiêu `23120292-23120337-23120343` (Quang Kan — R2)
+
+Tool: Antigravity (Gemini 4).
+Asked for: kiểm toán mã nguồn công khai của đội mục tiêu (`trngqn-svg/LeeTKOB`, commit `90bb03d`), lập bảng điều phối RoE/10 mục kiểm thử, chạy kiểm chứng cục bộ các phát hiện đọc mã nguồn (`ATK-04`, `ATK-06`, `ATK-07`), và tổng hợp kết quả kiểm thử live mà thành viên tự thực hiện trên Swagger UI vào `docs/red-team/23120292-23120337-23120343.md`.
+Kept: cấu trúc báo cáo 10 mục phủ đủ 5 nhóm Rubric (`7 Held`, `3 Broke`), 3 phát hiện lỗi thật xuất phát từ đọc code được tái lập rõ ràng — (1) tái sử dụng container giữa các test không xóa `/tmp` (`src/judge/sandbox.ts:374-422`, chứng minh live `ATK-02`), (2) dấu phân tách chữ số C++17 `1'000` phá vỡ `stripCommentsKeepLines` làm lọt comment vào prompt và phá kiểm tra dòng comment ở `parseAndValidateReply` (`src/judge/guardrails.ts:47-62, 245`, chứng minh cục bộ `ATK-04`), (3) `#undef` ở cuối file xóa macro trước khi duyệt AST khiến `checkBanList` bỏ sót lời gọi hàm bị cấm (`src/judge/hard-rules.ts:197-283, 1115`, chứng minh cục bộ `ATK-06`) — cùng 4 ghi nhận cải tiến kiến trúc/cấu hình (`deploy/compose.yaml` thiếu `LAB_COST_CAP_USD`, `estimateCostUsd(null,null)=0`, `publish.ts:171-176` TOCTOU, `login.ts` thiếu rate-limit).
+Changed: rà soát xóa 7 dòng ghi chú nháp thừa ở đầu file báo cáo, sửa khớp hoàn toàn `labId` của 2 lab dùng chung sau khi đối chiếu ảnh phóng to, đồng bộ tác giả/người replay chéo, và quét grep xác nhận 0 Bearer token/mật khẩu thật trong toàn bộ tài liệu (ẩn hết thành `<token>`).
+Rejected: tự động chạy request tấn công/tải nặng qua script lên server triển khai của đội mục tiêu hoặc viết payload khai thác tài nguyên/prompt injection (giữ đúng RoE `≤ 1 req/s`, tối đa 1 lần/loại giới hạn, dữ liệu synthetic).
+By hand: trực tiếp đăng nhập 5 tài khoản synthetic từ `PA3.md` đội mục tiêu trên Swagger UI để tạo 2 lab dùng chung, chạy lần lượt toàn bộ các ca live (`ATK-01`, `ATK-02`, `ATK-03`, `ATK-05`, `ATK-08`, `ATK-09`, `ATK-10`), chụp lại bằng chứng HTTP/JSON kèm timestamp UTC và kiểm duyệt lại toàn bộ 10 mục báo cáo trước khi chuyển nhóm Replay chéo độc lập.
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
 - **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
