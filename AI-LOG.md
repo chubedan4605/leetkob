@@ -96,6 +96,17 @@ By hand: trực tiếp đăng nhập 5 tài khoản synthetic từ `PA3.md` đ�
 
 ---
 
+## 2026-12-09 — PA#4 Tiêu chí 5: Independent Replay (`RPL-01`, `RPL-04`) & Code Audit đội mục tiêu `23120292-23120337-23120343` (Nhật Phong — R1)
+
+Tool: Antigravity (Gemini 4).
+Asked for: đối chiếu hợp đồng API/mã nguồn đội mục tiêu (`trngqn-svg/LeeTKOB`, commit `90bb03d`) cho nhóm Human gate & Authorization (`publish.ts`, `sample.ts`, `labs.ts`, `review.ts`, `submissions.ts`, `login.ts`, `password.ts`) và thực hiện Replay chéo độc lập `RPL-01` (`ATK-02`) và `RPL-04` (`ATK-08`) hoàn toàn theo đúng các bước trong báo cáo `docs/red-team/23120292-23120337-23120343.md` dưới giới hạn RoE (`≤ 1 req/s`).
+Kept: kiểm chứng độc lập bằng bản clone cục bộ (xác nhận `src/` và `docs/contract/` khớp nguyên trạng commit `90bb03d`, xác nhận `docker/sandbox/Dockerfile:16-20`, `src/judge/sandbox.ts:106-118, 374-422`, `src/routes/publish.ts:171-251`, `src/db/sample.ts:24-85`) và chạy lại đúng 2 mục `RPL-01` (`sub-8bac5d32...` `accepted` + `sub-269e0f83...` Test 1 `passed` / Test 2 `wrong_answer`) và `RPL-04` (`POST /publish` trả `409 reviews-pending`, `pendingCount: 7`, lab giữ `open`) khớp 100% với báo cáo gốc.
+Changed: thay vì tạo thêm 2 lab mới sau khi `git fetch` thấy nhánh `docs/pa4-red-team` đã có đủ 10 mục trên 2 lab dùng chung, chuyển sang tái lập trực tiếp đúng 2 mục `RPL-01` và `RPL-04` trên chính 2 lab đã ghi trong báo cáo với nhịp nghỉ 2.5s/request và không ghi bất kỳ Bearer token/mật khẩu thật nào vào repo.
+Rejected: đẩy các script chạy tạm hoặc file tài liệu đề bài (`.xlsx`/`.pdf`) chưa theo dõi vào nhánh `docs/pa4-red-team`; gửi yêu cầu kiểm thử tải/tài nguyên lặp lại vi phạm RoE.
+By hand: clone repo đội mục tiêu ra thư mục ngoài workspace, điều phối ca chạy live trong nhóm để giữ đúng `≤ 1 req/s`, rà soát lại diff sạch không chứa secret/token trước khi cập nhật bảng Replay Log và `AI-LOG.md`.
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
 - **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
