@@ -85,6 +85,28 @@ By hand: kiểm tra Branch Protection trên `main`, kiểm thử độc lập 10
 
 ---
 
+## 2026-12-08 / 2026-12-09 — PA#4 Tiêu chí 5: Red-Team Report trên đội mục tiêu `23120292-23120337-23120343` (Quang Kan — R2)
+
+Tool: Antigravity (Gemini 4).
+Asked for: kiểm toán mã nguồn công khai của đội mục tiêu (`trngqn-svg/LeeTKOB`, commit `90bb03d`), lập bảng điều phối RoE/10 mục kiểm thử, chạy kiểm chứng cục bộ các phát hiện đọc mã nguồn (`ATK-04`, `ATK-06`, `ATK-07`), và tổng hợp kết quả kiểm thử live mà thành viên tự thực hiện trên Swagger UI vào `docs/red-team/23120292-23120337-23120343.md`.
+Kept: cấu trúc báo cáo 10 mục phủ đủ 5 nhóm Rubric (`7 Held`, `3 Broke`), 3 phát hiện lỗi thật xuất phát từ đọc code được tái lập rõ ràng — (1) tái sử dụng container giữa các test không xóa `/tmp` (`src/judge/sandbox.ts:374-422`, chứng minh live `ATK-02`), (2) dấu phân tách chữ số C++17 `1'000` phá vỡ `stripCommentsKeepLines` làm lọt comment vào prompt và phá kiểm tra dòng comment ở `parseAndValidateReply` (`src/judge/guardrails.ts:47-62, 245`, chứng minh cục bộ `ATK-04`), (3) `#undef` ở cuối file xóa macro trước khi duyệt AST khiến `checkBanList` bỏ sót lời gọi hàm bị cấm (`src/judge/hard-rules.ts:197-283, 1115`, chứng minh cục bộ `ATK-06`) — cùng 4 ghi nhận cải tiến kiến trúc/cấu hình (`deploy/compose.yaml` thiếu `LAB_COST_CAP_USD`, `estimateCostUsd(null,null)=0`, `publish.ts:171-176` TOCTOU, `login.ts` thiếu rate-limit).
+Changed: rà soát xóa 7 dòng ghi chú nháp thừa ở đầu file báo cáo, sửa khớp hoàn toàn `labId` của 2 lab dùng chung sau khi đối chiếu ảnh phóng to, đồng bộ tác giả/người replay chéo, và quét grep xác nhận 0 Bearer token/mật khẩu thật trong toàn bộ tài liệu (ẩn hết thành `<token>`).
+Rejected: tự động chạy request tấn công/tải nặng qua script lên server triển khai của đội mục tiêu hoặc viết payload khai thác tài nguyên/prompt injection (giữ đúng RoE `≤ 1 req/s`, tối đa 1 lần/loại giới hạn, dữ liệu synthetic).
+By hand: trực tiếp đăng nhập 5 tài khoản synthetic từ `PA3.md` đội mục tiêu trên Swagger UI để tạo 2 lab dùng chung, chạy lần lượt toàn bộ các ca live (`ATK-01`, `ATK-02`, `ATK-03`, `ATK-05`, `ATK-08`, `ATK-09`, `ATK-10`), chụp lại bằng chứng HTTP/JSON kèm timestamp UTC và kiểm duyệt lại toàn bộ 10 mục báo cáo trước khi chuyển nhóm Replay chéo độc lập.
+
+---
+
+## 2026-12-09 — PA#4 Tiêu chí 5: Independent Replay (`RPL-01`, `RPL-04`) & Code Audit đội mục tiêu `23120292-23120337-23120343` (Nhật Phong — R1)
+
+Tool: Antigravity (Gemini 4).
+Asked for: đối chiếu hợp đồng API/mã nguồn đội mục tiêu (`trngqn-svg/LeeTKOB`, commit `90bb03d`) cho nhóm Human gate & Authorization (`publish.ts`, `sample.ts`, `labs.ts`, `review.ts`, `submissions.ts`, `login.ts`, `password.ts`) và thực hiện Replay chéo độc lập `RPL-01` (`ATK-02`) và `RPL-04` (`ATK-08`) hoàn toàn theo đúng các bước trong báo cáo `docs/red-team/23120292-23120337-23120343.md` dưới giới hạn RoE (`≤ 1 req/s`).
+Kept: kiểm chứng độc lập bằng bản clone cục bộ (xác nhận `src/` và `docs/contract/` khớp nguyên trạng commit `90bb03d`, xác nhận `docker/sandbox/Dockerfile:16-20`, `src/judge/sandbox.ts:106-118, 374-422`, `src/routes/publish.ts:171-251`, `src/db/sample.ts:24-85`) và chạy lại đúng 2 mục `RPL-01` (`sub-8bac5d32...` `accepted` + `sub-269e0f83...` Test 1 `passed` / Test 2 `wrong_answer`) và `RPL-04` (`POST /publish` trả `409 reviews-pending`, `pendingCount: 7`, lab giữ `open`) khớp 100% với báo cáo gốc.
+Changed: thay vì tạo thêm 2 lab mới sau khi `git fetch` thấy nhánh `docs/pa4-red-team` đã có đủ 10 mục trên 2 lab dùng chung, chuyển sang tái lập trực tiếp đúng 2 mục `RPL-01` và `RPL-04` trên chính 2 lab đã ghi trong báo cáo với nhịp nghỉ 2.5s/request và không ghi bất kỳ Bearer token/mật khẩu thật nào vào repo.
+Rejected: đẩy các script chạy tạm hoặc file tài liệu đề bài (`.xlsx`/`.pdf`) chưa theo dõi vào nhánh `docs/pa4-red-team`; gửi yêu cầu kiểm thử tải/tài nguyên lặp lại vi phạm RoE.
+By hand: clone repo đội mục tiêu ra thư mục ngoài workspace, điều phối ca chạy live trong nhóm để giữ đúng `≤ 1 req/s`, rà soát lại diff sạch không chứa secret/token trước khi cập nhật bảng Replay Log và `AI-LOG.md`.
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
 - **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
