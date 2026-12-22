@@ -2,7 +2,7 @@
 
 - Ngày xảy ra (dấu hiệu đầu tiên): 2026-12-01 22:47:01 +07 (15:47:01 UTC)
 - Người viết: Lê Thanh Phong, ngày viết 2026-12-22
-- Quy ước giờ: mọi mốc ghi `+07 / UTC`. Giờ lấy từ GitHub Actions API (`started_at`, `completed_at`, `created_at`), log của job, và `git log --format=%cI`. Các commit trích dẫn đều nằm trên `main`, chưa bị viết lại, trừ `677321a` (nhánh `feat/pa5-telemetry`, PR #18 đang mở).
+- Quy ước giờ: mọi mốc ghi `+07 / UTC`. Giờ lấy từ GitHub Actions API (`started_at`, `completed_at`, `created_at`), log của job, và `git log --format=%cI`. Các commit trích dẫn đều nằm trên `main`, chưa bị viết lại, trừ `677321a` (nhánh `feat/pa5-telemetry`, PR #18 đã merge vào `main` lúc 2026-12-22 17:53 +07, merge commit `b1fea8a`).
 
 ## 1. Summary
 
@@ -49,7 +49,7 @@ Chú thích dòng 13: tổng kết ghi `504=6`, nhưng trước dòng log 659 ch
 - Phát hiện bằng gì: chính cổng CI đỏ trên PR #4 (check bắt buộc "Eval gate (real model)"), do tôi thấy khi xem kết quả run, không phải do alert hay người dùng báo.
 - Sau bao lâu: khoảng 14 phút 37 giây kể từ commit `51e6089` (22:32:24 → 22:47:01 +07), và 5 phút 16 giây kể từ lúc run bắt đầu (22:41:45 → 22:47:01). Về mã, lỗ hổng "không thử lại" có từ `85b1d73` (2026-11-29), nên nó nằm ẩn khoảng 2 ngày cho đến khi có lần chạy mô hình thật trong CI. Lần chạy local ngày 11-29 may mắn không gặp 503.
 - Điểm yếu của cách phát hiện lần đó: log đỏ không cho biết mã lỗi (mục 3 dòng 5). Tôi phải suy ra nguyên nhân sau khi có log của lần xanh. Phải thêm log theo mã lỗi mới xác nhận được 503/504.
-- Alert tiêu chí 3 hôm nay có bắt được không: chưa. Dashboard, SLO và alert của tiêu chí 3 (Grafana Cloud) chưa bật tính đến 2026-12-22; metric theo kết quả gọi mô hình đã có code nhưng alert chưa bật (mục 7, dòng 4). Khi metric `leetkob.model.calls` (nhãn `outcome` = `ok`, `provider_error`, `timeout`, `invalid_schema`; commit `677321a`, PR #18 đang mở) được triển khai và alert "tỷ lệ gọi mô hình lỗi hoặc unsure vượt ngưỡng trong 5 phút" bật, sự cố này sẽ bị bắt: 14/30 lần gọi lỗi là 47%, xa ngưỡng. Ngoài ra, cổng CI ở đây vẫn là lớp chặn trước khi merge, và alert chỉ bổ sung cho đường chạy production.
+- Alert tiêu chí 3 hôm nay có bắt được không: chưa. Dashboard, SLO và alert của tiêu chí 3 (Grafana Cloud) chưa bật tính đến 2026-12-22; metric theo kết quả gọi mô hình đã có code nhưng alert chưa bật (mục 7, dòng 4). Khi metric `leetkob.model.calls` (nhãn `outcome` = `ok`, `provider_error`, `timeout`, `invalid_schema`; commit `677321a`, PR #18 đã merge 2026-12-22) được triển khai và alert "tỷ lệ gọi mô hình lỗi hoặc unsure vượt ngưỡng trong 5 phút" bật, sự cố này sẽ bị bắt: 14/30 lần gọi lỗi là 47%, xa ngưỡng. Ngoài ra, cổng CI ở đây vẫn là lớp chặn trước khi merge, và alert chỉ bổ sung cho đường chạy production.
 
 ## 5. Root cause
 
