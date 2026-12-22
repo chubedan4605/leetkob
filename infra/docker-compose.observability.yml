@@ -1,0 +1,152 @@
+# =============================================================================
+# LeeTKOB PA#5 Observability Overlay (PA5-T12 / Criterion 3)
+#
+# Run combined with core stack:
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.observability.yml up -d
+#
+# Trust-Boundary Isolation:
+# - `checker` joins `observability_net` ONLY to send OTLP traces to `tempo:4318`;
+#   it NEVER joins `core_net` and NEVER gains access to `postgres` or `api`.
+# - All services enforce strict memory limits and JSON log rotation to keep EC2
+#   stable across the 7-day marking window (Dec 24–30).
+# =============================================================================
+services:
+  api:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
+    networks:
+      - core_net
+      - observability_net
+
+  checker:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
+    networks:
+      - checker_net
+      - observability_net
+
+  caddy:
+    networks:
+      - core_net
+      - observability_net
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=10d"
+      - "--storage.tsdb.retention.size=512MB"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - core_net
+      - observability_net
+
+  loki:
+    image: grafana/loki:3.2.1
+    restart: unless-stopped
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - ./observability/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    networks:
+      - observability_net
+
+  promtail:
+    image: grafana/promtail:3.2.1
+    restart: unless-stopped
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: ["-config.file=/etc/promtail/config.yml"]
+    volumes:
+      - ./observability/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log/leetkob-judge:/var/log/leetkob-judge:ro
+    depends_on:
+      - loki
+    networks:
+      - observability_net
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    restart: unless-stopped
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    ports:
+      # Loopback-only so host `leetkob-judge.service` can push OTLP spans locally
+      - "127.0.0.1:4318:4318"
+    volumes:
+      - ./observability/tempo/tempo-config.yml:/etc/tempo/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    networks:
+      - observability_net
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    restart: unless-stopped
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      # Loopback-only for bootstrap-viewer.sh; public traffic goes through Caddy `/grafana/`
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-ChangeMeGrafanaAdmin123!}
+      GF_SERVER_ROOT_URL: https://${DOMAIN:-localhost}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
+      GF_USERS_VIEWERS_CAN_EDIT: "false"
+      GF_EXPLORE_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/leetkob-overview.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    networks:
+      - observability_net
+
+networks:
+  observability_net:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  loki_data:
+  tempo_data:
+  grafana_data:

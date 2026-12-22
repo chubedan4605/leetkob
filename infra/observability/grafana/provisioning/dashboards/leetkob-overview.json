@@ -1,0 +1,266 @@
+{
+  "uid": "leetkob-pa5-overview",
+  "title": "LeeTKOB — PA#5 Operations & SLO Overview",
+  "tags": ["leetkob", "pa5", "slo", "observability"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "1. HTTP Request Rate & Errors",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "collapsed": false
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "API Request Rate (req/s) by Status Class",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status_class) (rate(leetkob_http_requests_total[1m]))",
+          "legendFormat": "{{status_class}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "API 4xx / 5xx Errors & Request Latency (p95)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status_class) (increase(leetkob_http_requests_total{status_class=~\"4xx|5xx\"}[5m]))",
+          "legendFormat": "errors {{status_class}} (5m)"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum(rate(leetkob_http_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "HTTP p95 (s)"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "2. Queue Depth & Age of Oldest Job (SLO Watch: <= 60s)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 8 },
+      "collapsed": false
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Redis Queue Depth (Judge & Checker)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "leetkob_queue_depth",
+          "legendFormat": "{{queue}}"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Age of Oldest Waiting Job (seconds — SLO threshold 60s)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 9 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 30 },
+              { "color": "red", "value": 60 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "leetkob_queue_oldest_job_age_seconds",
+          "legendFormat": "oldest age {{queue}}"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "3. Judge Time & Verdicts",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 16 },
+      "collapsed": false
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Submission-to-Judge End-to-End Time (p50 & p95)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 17 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum(rate(leetkob_submission_judge_e2e_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Judge E2E p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum(rate(leetkob_submission_judge_e2e_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Judge E2E p95 (SLO <= 60s)"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.95, sum(rate(leetkob_judge_compile_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Sandbox Compile p95"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Judge Verdicts (AC / WA / TLE / MLE / RE / CE)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 17 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (verdict) (leetkob_judge_verdicts_total)",
+          "legendFormat": "{{verdict}}"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "4. Model Calls (Count, Latency, Errors & Timeouts)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 24 },
+      "collapsed": false
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Model Calls by Outcome (ok / error / timeout / invalid_schema / cost_cap)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 25 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model, outcome) (leetkob_model_calls_total)",
+          "legendFormat": "{{model}} ({{outcome}})"
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Model Call Latency (p50 & p95)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 25 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum(rate(leetkob_model_call_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Model p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum(rate(leetkob_model_call_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Model p95"
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "type": "row",
+      "title": "5. Share of Unsure Findings & 6. Model Spend vs. Cap",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 32 },
+      "collapsed": false
+    },
+    {
+      "id": 41,
+      "type": "stat",
+      "title": "Share of Unsure Findings (%)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 6, "x": 0, "y": 33 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.15 },
+              { "color": "red", "value": 0.35 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(leetkob_checker_findings_total{verdict=\"unsure\"}) / clamp_min(sum(leetkob_checker_findings_total), 1)",
+          "legendFormat": "Unsure Share"
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "Findings Breakdown (pass / violation / unsure & reason)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 6, "x": 6, "y": 33 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (verdict, unsure_reason) (leetkob_checker_findings_total)",
+          "legendFormat": "{{verdict}} ({{unsure_reason}})"
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "type": "timeseries",
+      "title": "Per-Lab Model Spend vs. Cost Cap (USD)",
+      "datasource": { "type": "prometheus", "uid": "leetkob-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 33 },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 4 } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "leetkob_lab_model_spend_usd",
+          "legendFormat": "Spend lab={{lab_id}}"
+        },
+        {
+          "refId": "B",
+          "expr": "leetkob_lab_model_cap_usd",
+          "legendFormat": "Cap lab={{lab_id}}"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(leetkob_model_spend_usd_total)",
+          "legendFormat": "Total Cumulative Spend (USD)"
+        }
+      ]
+    }
+  ]
+}

@@ -60,7 +60,16 @@ services:
     build:
       context: ..
       dockerfile: apps/api/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-dev}
+        GIT_TAG: ${GIT_TAG:-dev}
+        BUILD_TIME: ${BUILD_TIME:-unknown}
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       postgres:
         condition: service_healthy
@@ -69,6 +78,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3001"
+      GIT_COMMIT: ${GIT_COMMIT:-dev}
+      GIT_TAG: ${GIT_TAG:-dev}
+      BUILD_TIME: ${BUILD_TIME:-unknown}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-replace-with-32-char-random-prod-secret}
       DATABASE_URL: postgresql://${POSTGRES_USER:-leetkob}:${POSTGRES_PASSWORD:-leetkob_dev_pw}@postgres:5432/${POSTGRES_DB:-leetkob}?schema=public
@@ -112,6 +125,11 @@ services:
     build:
       context: ../apps/checker
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     entrypoint: ["python", "-m", "leetkob_checker.worker"]
     deploy:
       replicas: 1
@@ -130,6 +148,7 @@ services:
       LLM_RETRY_BASE_SECONDS: ${LLM_RETRY_BASE_SECONDS:-5}
       LAB_MAX_COST_USD: ${LAB_MAX_COST_USD:-1.00}
       CHECKER_MAX_SPEND_USD: ${CHECKER_MAX_SPEND_USD:-5.00}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     networks:
       - checker_net
 

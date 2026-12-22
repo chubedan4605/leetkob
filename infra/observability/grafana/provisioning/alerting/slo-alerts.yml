@@ -1,0 +1,61 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: LeeTKOB_SLO_Alerts
+    folder: LeeTKOB
+    interval: 10s
+    rules:
+      - uid: leetkob-slo-judge-queue-60s
+        title: "SLO Breach: Judge Queue Oldest Job Age > 60s"
+        condition: C
+        for: 10s
+        noDataState: OK
+        execErrState: Alerting
+        annotations:
+          summary: "Judge queue backlog exceeded 60s SLO target"
+          description: "Oldest waiting submission in leetkob:queue:judge:jobs has waited > 60 seconds, violating the PA#5 SLO (95% of submissions judged within 60s)."
+        labels:
+          severity: critical
+          slo: judge-latency-60s
+          service: leetkob-judge
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: leetkob-prometheus
+            model:
+              expr: 'max(leetkob_queue_oldest_job_age_seconds{queue="judge_jobs"})'
+              intervalMs: 10000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [60]
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    type: last
