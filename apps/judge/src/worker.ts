@@ -5,7 +5,12 @@ import { initTelemetry, setSpanAttributes, withSpan } from "@leetkob/telemetry";
 import { judgeLogger } from "./logger.js";
 import { DockerSandboxExecutor } from "./docker-sandbox.js";
 import { assertZeroSecretsInJudgeEnv } from "./sandbox.js";
-import { JudgeQueueRunner, RedisWorkerQueueClient } from "./queue-runner.js";
+import {
+  JudgeQueueRunner,
+  RedisWorkerQueueClient,
+  resolveJudgeConcurrency,
+  type SandboxExecutorProvider,
+} from "./queue-runner.js";
 
 export interface SandboxExecutor {
   compile(sourceCode: string): Promise<{ ok: true } | { ok: false; message: string }>;
@@ -92,19 +97,25 @@ export async function processJudgeJob(
 }
 
 export async function startStandaloneJudgeWorker(
-  executor: SandboxExecutor = new DockerSandboxExecutor(),
+  executorOrFactory: SandboxExecutorProvider = () => new DockerSandboxExecutor(),
 ): Promise<void> {
   // MUST validate zero secrets BEFORE opening Redis connection (Chuẩn 9)
   assertZeroSecretsInJudgeEnv(process.env);
   const telemetry = initTelemetry({ defaultServiceName: "leetkob-judge" });
   const redisUrl = process.env.JUDGE_REDIS_URL ?? "redis://localhost:6379";
-  const redis = new Redis(redisUrl);
-  const queueClient = new RedisWorkerQueueClient(redis);
-  const runner = new JudgeQueueRunner(queueClient, executor);
+  const concurrency = resolveJudgeConcurrency(process.env);
 
+  const primaryRedis = new Redis(redisUrl);
+  const slotRedisClients: Redis[] = [primaryRedis];
+  const primaryQueueClient = new RedisWorkerQueueClient(primaryRedis);
+  const runner = new JudgeQueueRunner(primaryQueueClient, executorOrFactory);
+
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     runner.stop();
-    await redis.quit();
+    await Promise.allSettled(slotRedisClients.map((client) => client.quit()));
     await telemetry.shutdown();
     process.exit(0);
   };
@@ -112,10 +123,18 @@ export async function startStandaloneJudgeWorker(
   process.on("SIGTERM", () => void shutdown());
 
   judgeLogger.info(
-    { telemetry: telemetry.enabled },
+    { telemetry: telemetry.enabled, concurrency },
     "standalone worker started (zero secrets verified), listening on Redis queue",
   );
-  await runner.runLoop({ blockTimeoutSeconds: 2 });
+  await runner.runLoop({
+    blockTimeoutSeconds: 2,
+    concurrency,
+    createSlotQueue: () => {
+      const dup = primaryRedis.duplicate();
+      slotRedisClients.push(dup);
+      return new RedisWorkerQueueClient(dup);
+    },
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
