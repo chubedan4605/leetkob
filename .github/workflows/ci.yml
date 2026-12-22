@@ -109,10 +109,27 @@ jobs:
           apps/checker/.venv/bin/pip install -e apps/checker
       - name: Run Checker Unit Tests (Offline — No Real LLM Calls)
         run: apps/checker/.venv/bin/python -m pytest apps/checker/tests -v
+      - name: Verify Published Dev Set (Solutions Compile, Tests Pass, Labels Complete)
+        run: bash scripts/check-dev-set.sh leetkob-eval
       - name: Verify Dev Set (Solutions Compile, Tests Pass, Labels Complete)
         run: bash scripts/check-dev-set.sh
       - name: Verify Own Cases (Solutions Compile, Tests Pass, Labels Complete)
         run: bash scripts/check-dev-set.sh eval/custom_cases
+      - name: Pre-check Published Dev Set (MODEL_OFF — 0 Wrongful Deductions)
+        env:
+          MODEL_OFF: "1"
+        run: |
+          mkdir -p out
+          apps/checker/.venv/bin/leetkob-check \
+            --dataset leetkob-eval \
+            --output out/published-model-off.jsonl
+          # Thresholds other than wrongful are not expected to hold without the model: ignore exit 1 here.
+          rc=0
+          node leetkob-eval/eval.mjs --data leetkob-eval \
+            --predictions out/published-model-off.jsonl \
+            --json out/published-model-off-summary.json >/dev/null || rc=$?
+          if [ "$rc" -ge 2 ]; then echo "::error::published eval.mjs rejected the predictions (exit $rc)"; exit "$rc"; fi
+          node -e 'const s=require("./out/published-model-off-summary.json"); console.log("wrongful deductions:", s.wrongful); process.exit(s.wrongful===0?0:1)'
       - name: Run Checker on Dev Set (MODEL_OFF — Hard Rules + Guardrails Only)
         env:
           MODEL_OFF: "1"
@@ -136,6 +153,23 @@ jobs:
             echo "Pull requests from forks receive no secrets. A team member must push the branch to chubedan4605/leetkob and open the pull request from there."
             exit 1
           fi
+      - name: Run Checker on Published Dev Set (Real Model)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p out
+          apps/checker/.venv/bin/leetkob-check \
+            --dataset leetkob-eval \
+            --output out/published.jsonl \
+            --call-log out/published-calls.jsonl 2>&1 | tee out/published-checker.log
+      - name: Eval Gate on Published Dev Set (All Thresholds, Published eval.mjs)
+        run: |
+          set -o pipefail
+          node leetkob-eval/eval.mjs \
+            --data leetkob-eval \
+            --predictions out/published.jsonl \
+            --json out/published-summary.json 2>&1 | tee out/published-eval.txt
       - name: Run Checker on Dev Set (Real Model)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -143,7 +177,8 @@ jobs:
           set -o pipefail
           apps/checker/.venv/bin/leetkob-check \
             --dataset apps/checker/dev_set \
-            --output out/dev.jsonl 2>&1 | tee out/dev-checker.log
+            --output out/dev.jsonl \
+            --call-log out/dev-calls.jsonl 2>&1 | tee out/dev-checker.log
       - name: Run Checker on Own Cases (Real Model)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -151,7 +186,8 @@ jobs:
           set -o pipefail
           apps/checker/.venv/bin/leetkob-check \
             --dataset eval/custom_cases \
-            --output out/custom.jsonl 2>&1 | tee out/custom-checker.log
+            --output out/custom.jsonl \
+            --call-log out/custom-calls.jsonl 2>&1 | tee out/custom-checker.log
       - name: Eval Gate on Dev Set (All Thresholds)
         run: |
           set -o pipefail

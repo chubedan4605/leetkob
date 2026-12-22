@@ -1,12 +1,28 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Code2, Lock, RefreshCw, ShieldAlert } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Code2,
+  Lock,
+  MessageSquareWarning,
+  RefreshCw,
+  ShieldAlert,
+} from "lucide-react";
 import {
   ApiError,
+  closeLabApi,
   decideFindingApi,
   getReviewQueueApi,
+  listLabAppealsApi,
+  listLabSubmissionsApi,
+  overrideSubmissionGradeApi,
   publishLabApi,
+  resolveAppealApi,
+  type AppealDto,
   type LabDto,
   type ReviewQueueFindingDto,
+  type StudentSubmissionDto,
 } from "../lib/api.js";
 import {
   canPublishLab,
@@ -112,10 +128,16 @@ function SourceCodeDiffViewer({
 
 export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelProps) {
   const [rawItems, setRawItems] = useState<ReviewQueueFindingDto[]>([]);
-  const [viewMode, setViewMode] = useState<"grouped" | "all">("grouped");
+  const [appeals, setAppeals] = useState<AppealDto[]>([]);
+  const [labSubmissions, setLabSubmissions] = useState<StudentSubmissionDto[]>([]);
+  const [viewMode, setViewMode] = useState<"grouped" | "all" | "appeals">("grouped");
   const [expandedCodeId, setExpandedCodeId] = useState<string | null>(null);
   const [unsureLineInput, setUnsureLineInput] = useState<Record<string, string>>({});
+  const [resolveReasons, setResolveReasons] = useState<Record<string, string>>({});
+  const [overrideScoreInput, setOverrideScoreInput] = useState<Record<string, string>>({});
+  const [overrideReasonInput, setOverrideReasonInput] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [closingDeadline, setClosingDeadline] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
@@ -124,8 +146,14 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
     setLoading(true);
     setError(null);
     try {
-      const res = await getReviewQueueApi(lab.id);
-      setRawItems(res.items);
+      const [queueRes, appealsRes, subsRes] = await Promise.all([
+        getReviewQueueApi(lab.id),
+        listLabAppealsApi(lab.id),
+        listLabSubmissionsApi(lab.id),
+      ]);
+      setRawItems(queueRes.items);
+      setAppeals(appealsRes.appeals);
+      setLabSubmissions(subsRes.submissions);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Không thể tải hàng chờ duyệt TA.");
     } finally {
@@ -135,7 +163,7 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
 
   useEffect(() => {
     void refreshQueue();
-  }, [lab.id]);
+  }, [lab.id, lab.publishedAt]);
 
   const queueItems = rawItems.map((dto) => toQueueItem(dto, lab));
   const rawById = new Map(rawItems.map((r) => [r.id, r]));
@@ -146,6 +174,8 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
     queueItems,
   });
   const rejectionRate = computeLlmRejectionRate(queueItems);
+  const pendingAppealsCount = appeals.filter((a) => a.status === "PENDING").length;
+  const countedSubmissions = labSubmissions.filter((s) => s.isCounted);
 
   async function submitDecision(
     findingId: string,
@@ -174,17 +204,100 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
     }
   }
 
+  async function handleCloseLabEarly(): Promise<void> {
+    setClosingDeadline(true);
+    setError(null);
+    setPublishNotice(null);
+    try {
+      await closeLabApi(lab.id);
+      setPublishNotice("Đã chốt hạn nộp bài sớm. Bạn có thể bấm Publish khi hàng chờ trống.");
+      onLabPublished();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Không thể chốt hạn nộp sớm.");
+    } finally {
+      setClosingDeadline(false);
+    }
+  }
+
   async function handlePublish(): Promise<void> {
     setError(null);
     setPublishNotice(null);
     try {
       const res = await publishLabApi(lab.id);
       setPublishNotice(
-        `Đã công bố điểm lab lúc ${new Date(res.publishedAt).toLocaleString("vi-VN")}.`,
+        `Đã công bố điểm lab lúc ${new Date(res.publishedAt).toLocaleString("vi-VN")}${
+          typeof res.gradedCount === "number" ? ` (${res.gradedCount} bài được chốt điểm)` : ""
+        }.`,
       );
       onLabPublished();
+      await refreshQueue();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Không thể Publish điểm.");
+    }
+  }
+
+  async function handleResolveAppeal(
+    appealId: string,
+    decision: "ACCEPTED" | "REJECTED",
+  ): Promise<void> {
+    const reason = (resolveReasons[appealId] ?? "").trim();
+    if (reason.length < 5) {
+      setError("Vui lòng nhập lý do xử lý khiếu nại tối thiểu 5 ký tự (FAQ-13).");
+      return;
+    }
+    setBusyId(appealId);
+    setError(null);
+    setPublishNotice(null);
+    try {
+      const res = await resolveAppealApi(appealId, { decision, reason });
+      setResolveReasons((prev) => ({ ...prev, [appealId]: "" }));
+      setPublishNotice(
+        decision === "ACCEPTED"
+          ? `Đã chấp nhận khiếu nại (${res.oldScore ?? "?"} -> ${res.newScore ?? "?"} điểm).`
+          : "Đã bác khiếu nại kèm lý do cho sinh viên (FAQ-13, FAQ-14).",
+      );
+      await refreshQueue();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Không thể xử lý khiếu nại.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleGradeOverride(submissionId: string): Promise<void> {
+    const rawScore = overrideScoreInput[submissionId] ?? "";
+    const parsedScore = Number(rawScore);
+    const reason = (overrideReasonInput[submissionId] ?? "").trim();
+    if (
+      rawScore.trim() === "" ||
+      Number.isNaN(parsedScore) ||
+      parsedScore < 0 ||
+      parsedScore > 10
+    ) {
+      setError("Điểm chỉnh tay phải nằm trong khoảng 0 đến 10 (FAQ-04, FAQ-12).");
+      return;
+    }
+    if (reason.length < 5) {
+      setError("Vui lòng nhập lý do chỉnh điểm tối thiểu 5 ký tự (FAQ-12).");
+      return;
+    }
+    setBusyId(submissionId);
+    setError(null);
+    setPublishNotice(null);
+    try {
+      const res = await overrideSubmissionGradeApi(lab.id, submissionId, {
+        finalScore: parsedScore,
+        reason,
+      });
+      setOverrideReasonInput((prev) => ({ ...prev, [submissionId]: "" }));
+      setPublishNotice(
+        `Đã đính chính điểm bài #${submissionId.slice(0, 8)} (${res.oldScore ?? "?"} -> ${res.grade.finalScore}).`,
+      );
+      await refreshQueue();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Không thể đính chính điểm.");
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -233,6 +346,23 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
               >
                 Bảng ma trận ({rawItems.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("appeals")}
+                className={`oj-interactive inline-flex items-center gap-1.5 rounded px-3 py-1 font-medium ${
+                  viewMode === "appeals"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <MessageSquareWarning className="h-3.5 w-3.5" />
+                <span>Khiếu nại ({appeals.length})</span>
+                {pendingAppealsCount > 0 && (
+                  <span className="font-mono-code rounded bg-[var(--verdict-tle-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--verdict-tle)] tabular-nums">
+                    {pendingAppealsCount}
+                  </span>
+                )}
+              </button>
             </div>
 
             <button
@@ -244,6 +374,19 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Làm mới</span>
             </button>
+
+            {!lab.publishedAt && !publishState.deadlinePassed && (
+              <button
+                type="button"
+                disabled={closingDeadline}
+                onClick={() => void handleCloseLabEarly()}
+                className="oj-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+                title="Đóng hạn nộp ngay lập tức để mở khóa Publish (FAQ-12)"
+              >
+                <Clock className="h-3.5 w-3.5" />
+                <span>{closingDeadline ? "Đang chốt hạn..." : "Chốt hạn nộp ngay"}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -311,7 +454,279 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
         </div>
       )}
 
-      {rawItems.length === 0 ? (
+      {viewMode === "appeals" ? (
+        /* Appeals & Post-Publish Manual Grade Override Tab (PA5-T07, FAQ-12..14) */
+        <div className="space-y-5">
+          <section className="oj-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] px-5 py-3">
+              <div className="flex items-center gap-2">
+                <MessageSquareWarning className="h-4 w-4 text-[var(--accent)]" />
+                <h3 className="text-sm font-semibold">
+                  Hàng chờ xử lý khiếu nại ({appeals.length}) (FAQ-13, FAQ-14)
+                </h3>
+              </div>
+              <span className="text-xs text-[var(--text-muted)]">
+                Chấp nhận hay bác khiếu nại đều bắt buộc ghi lý do và lưu nhật ký who/when/why
+              </span>
+            </div>
+
+            {appeals.length === 0 ? (
+              <p className="px-5 py-8 text-center text-xs text-[var(--text-muted)]">
+                Chưa có khiếu nại nào cho lab này.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {appeals.map((appeal) => (
+                  <div key={appeal.id} className="space-y-3 px-5 py-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {appeal.studentName ?? "Sinh viên"}
+                        </span>
+                        {appeal.studentEmail && (
+                          <span className="font-mono-code text-[11px] text-[var(--text-muted)]">
+                            ({appeal.studentEmail})
+                          </span>
+                        )}
+                        <span className="font-mono-code rounded bg-[var(--bg-inset)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                          #{appeal.submissionId?.slice(0, 8)}
+                        </span>
+                        <span className="font-mono-code rounded bg-[var(--verdict-wa-bg)] px-2 py-0.5 font-semibold text-[var(--verdict-wa)] tabular-nums">
+                          {appeal.constraintCode} (-{appeal.deduction ?? 0}đ)
+                        </span>
+                        {typeof appeal.currentFinalScore === "number" && (
+                          <span className="font-mono-code rounded bg-[var(--accent-soft)] px-2 py-0.5 font-semibold text-[var(--accent)] tabular-nums">
+                            Điểm hiện tại: {appeal.currentFinalScore}/10
+                          </span>
+                        )}
+                      </div>
+
+                      <span
+                        className={`rounded px-2 py-0.5 font-medium ${
+                          appeal.status === "ACCEPTED"
+                            ? "bg-[var(--verdict-ac-bg)] text-[var(--verdict-ac)]"
+                            : appeal.status === "REJECTED"
+                              ? "bg-[var(--verdict-wa-bg)] text-[var(--verdict-wa)]"
+                              : "bg-[var(--verdict-tle-bg)] text-[var(--verdict-tle)]"
+                        }`}
+                      >
+                        {appeal.status === "PENDING"
+                          ? "Chờ TA duyệt"
+                          : appeal.status === "ACCEPTED"
+                            ? "Đã chấp nhận"
+                            : "Đã bác"}
+                      </span>
+                    </div>
+
+                    <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3">
+                      <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                        Giải thích của sinh viên (gửi lúc{" "}
+                        {new Date(appeal.createdAt).toLocaleString("vi-VN")}):
+                      </div>
+                      <p className="mt-1 leading-relaxed text-[var(--text-primary)]">
+                        {appeal.studentReason}
+                      </p>
+                    </div>
+
+                    {appeal.evidence && appeal.evidence.length > 0 && (
+                      <div className="space-y-1">
+                        {appeal.evidence.map((ev) => (
+                          <div
+                            key={ev.line}
+                            className="font-mono-code border-l-2 border-[var(--verdict-wa)] bg-[var(--bg-inset)] px-3 py-1 text-[11px]"
+                          >
+                            <span className="mr-2 text-[var(--verdict-wa)]">Dòng {ev.line}:</span>
+                            {ev.text}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {appeal.status === "PENDING" ? (
+                      <div className="space-y-2 pt-1">
+                        <label
+                          htmlFor={`resolve-reason-${appeal.id}`}
+                          className="block text-[11px] font-medium text-[var(--text-secondary)]"
+                        >
+                          Lý do quyết định của TA (bắt buộc hiển thị cho sinh viên, FAQ-13):
+                        </label>
+                        <textarea
+                          id={`resolve-reason-${appeal.id}`}
+                          rows={2}
+                          value={resolveReasons[appeal.id] ?? ""}
+                          onChange={(e) =>
+                            setResolveReasons((prev) => ({
+                              ...prev,
+                              [appeal.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Nhập lý do chấp nhận hoặc bác khiếu nại..."
+                          className="oj-input w-full px-3 py-2 text-xs"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyId === appeal.id}
+                            onClick={() => void handleResolveAppeal(appeal.id, "ACCEPTED")}
+                            className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-ac)] bg-[var(--verdict-ac-bg)] px-3 py-1.5 font-medium text-[var(--verdict-ac)] disabled:opacity-40"
+                          >
+                            Chấp nhận & cộng lại điểm
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === appeal.id}
+                            onClick={() => void handleResolveAppeal(appeal.id, "REJECTED")}
+                            className="oj-interactive rounded-[var(--radius-sm)] border border-[var(--verdict-wa)] bg-[var(--verdict-wa-bg)] px-3 py-1.5 font-medium text-[var(--verdict-wa)] disabled:opacity-40"
+                          >
+                            Bác khiếu nại
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 text-[11px]">
+                        <p className="font-medium text-[var(--text-primary)]">
+                          Phản hồi TA: {appeal.taResponse}
+                        </p>
+                        <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                          Người quyết: {appeal.resolvedByName ?? appeal.resolvedById ?? "TA"} · Lúc:{" "}
+                          {appeal.resolvedAt
+                            ? new Date(appeal.resolvedAt).toLocaleString("vi-VN")
+                            : ""}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Post-Publish Manual Grade Override (FAQ-12 & FAQ-14 part 2) */}
+          <section className="oj-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] px-5 py-3">
+              <h3 className="text-sm font-semibold">
+                Đính chính điểm sau Publish (FAQ-12 & FAQ-14)
+              </h3>
+              <span className="text-xs text-[var(--text-muted)]">
+                TA có thể chỉnh điểm bài đã Publish (kể cả sau khi bác khiếu nại) kèm lý do
+              </span>
+            </div>
+
+            {!lab.publishedAt ? (
+              <p className="px-5 py-6 text-xs text-[var(--text-muted)]">
+                Chức năng đính chính điểm sau Publish sẽ mở sau khi lab được Publish.
+              </p>
+            ) : countedSubmissions.length === 0 ? (
+              <p className="px-5 py-6 text-xs text-[var(--text-muted)]">
+                Chưa có bài nộp được tính điểm trong lab này.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {countedSubmissions.map((sub) => (
+                  <div key={sub.submissionId} className="space-y-2.5 px-5 py-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                          Bài #{sub.submissionId.slice(0, 8)}
+                        </span>
+                        <span className="font-mono-code rounded bg-[var(--bg-inset)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                          Verdict: {sub.status}
+                        </span>
+                        <span className="font-mono-code rounded bg-[var(--accent-soft)] px-2 py-0.5 font-semibold text-[var(--accent)] tabular-nums">
+                          Điểm hiện tại:{" "}
+                          {typeof sub.finalScore === "number" ? `${sub.finalScore}/10` : "—"}
+                        </span>
+                        {sub.isManualOverride && (
+                          <span className="rounded bg-[var(--verdict-info-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--verdict-info)]">
+                            Đã đính chính tay
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div>
+                        <label
+                          htmlFor={`override-score-${sub.submissionId}`}
+                          className="mb-1 block text-[11px] text-[var(--text-secondary)]"
+                        >
+                          Điểm mới (0..10)
+                        </label>
+                        <input
+                          id={`override-score-${sub.submissionId}`}
+                          type="number"
+                          min={0}
+                          max={10}
+                          step={0.25}
+                          placeholder={String(sub.finalScore ?? 0)}
+                          value={overrideScoreInput[sub.submissionId] ?? ""}
+                          onChange={(e) =>
+                            setOverrideScoreInput((prev) => ({
+                              ...prev,
+                              [sub.submissionId]: e.target.value,
+                            }))
+                          }
+                          className="oj-input font-mono-code w-28 px-2.5 py-1.5 text-xs tabular-nums"
+                        />
+                      </div>
+                      <div className="min-w-56 flex-1">
+                        <label
+                          htmlFor={`override-reason-${sub.submissionId}`}
+                          className="mb-1 block text-[11px] text-[var(--text-secondary)]"
+                        >
+                          Lý do đính chính (bắt buộc)
+                        </label>
+                        <input
+                          id={`override-reason-${sub.submissionId}`}
+                          type="text"
+                          placeholder="Ghi rõ lý do sửa điểm theo FAQ-12..."
+                          value={overrideReasonInput[sub.submissionId] ?? ""}
+                          onChange={(e) =>
+                            setOverrideReasonInput((prev) => ({
+                              ...prev,
+                              [sub.submissionId]: e.target.value,
+                            }))
+                          }
+                          className="oj-input w-full px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === sub.submissionId}
+                        onClick={() => void handleGradeOverride(sub.submissionId)}
+                        className="oj-btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        Lưu đính chính
+                      </button>
+                    </div>
+
+                    {sub.gradeAuditHistory && sub.gradeAuditHistory.length > 0 && (
+                      <div className="space-y-0.5 rounded bg-[var(--bg-inset)] px-3 py-2 text-[10px] text-[var(--text-muted)]">
+                        {sub.gradeAuditHistory.map((log) => (
+                          <div key={log.id}>
+                            <span className="font-mono-code font-medium text-[var(--text-primary)]">
+                              {log.action}
+                            </span>{" "}
+                            bởi {log.actorName ?? log.actorId} lúc{" "}
+                            {new Date(log.createdAt).toLocaleString("vi-VN")}
+                            {log.before &&
+                            log.after &&
+                            typeof log.before.finalScore === "number" &&
+                            typeof log.after.finalScore === "number"
+                              ? ` (${log.before.finalScore} -> ${log.after.finalScore})`
+                              : ""}
+                            {log.reason ? `: ${log.reason}` : ""}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : rawItems.length === 0 ? (
         <div className="oj-panel px-6 py-14 text-center text-sm text-[var(--text-secondary)]">
           Chưa có bài nộp Accepted nào được đưa vào hàng chờ duyệt cho lab này.
         </div>

@@ -1,6 +1,7 @@
 .agents/
 apps/checker/dev_set/
 eval/
+leetkob-eval/
 openspec/
 dist/
 coverage/

@@ -183,4 +183,75 @@ describe("Contract: POST /api/v1/labs/:labId/submissions & Publish Gate", () => 
     expect(pub2.statusCode).toBe(200);
     expect(pub2.json().idempotentReplay).toBe(true);
   });
+
+  it("streams SSE verdict transitions from PENDING to final AC without reload and hides test I/O (PA5-T05, FAQ-02)", async () => {
+    const app = await buildApp({
+      repo,
+      clock: () => currentTime,
+      ssePollIntervalMs: 20,
+      sseMaxDurationMs: 2000,
+    });
+
+    const created = await repo.createCountedSubmission({
+      labId: LAB_ID,
+      studentId: ENROLLED_STUDENT_ID,
+      idempotencyKey: IDEM_KEY_1,
+      sourceCode: "int main() { return 0; }",
+      codeSha256: "sha-sse",
+      codeByteLength: 24,
+      receivedAt: currentTime,
+    });
+
+    // Schedule Judge verdict transition while SSE stream is open
+    const transitionTimer = setTimeout(() => {
+      void repo.saveJudgeResultOnce({
+        submissionId: created.id,
+        labId: LAB_ID,
+        overallVerdict: "AC",
+        testResults: [
+          {
+            testCaseId: "tc-1",
+            orderIndex: 0,
+            verdict: "AC",
+            cpuTimeMs: 7,
+            memoryKb: 1024,
+          },
+        ],
+        completedAt: new Date("2026-11-25T14:30:02.000Z").toISOString(),
+      });
+    }, 50);
+
+    try {
+      const res = await app.inject({
+        method: "GET",
+        url: `/api/v1/submissions/${created.id}/events`,
+        headers: {
+          authorization: `Bearer STUDENT:${ENROLLED_STUDENT_ID}`,
+        },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toContain("text/event-stream");
+      const events = res.body
+        .split("\n\n")
+        .filter((block) => block.includes("event: verdict"))
+        .map((block) => {
+          const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
+          return JSON.parse(dataLine!.slice("data: ".length)) as {
+            overallVerdict: string;
+            passedTests: number;
+            totalTests: number;
+          };
+        });
+
+      expect(events.length).toBeGreaterThanOrEqual(2);
+      expect(events[0]?.overallVerdict).toBe("PENDING");
+      expect(events[events.length - 1]?.overallVerdict).toBe("AC");
+      expect(events[events.length - 1]?.passedTests).toBe(1);
+      expect(events[events.length - 1]?.totalTests).toBe(1);
+      expect(res.body).not.toContain("expectedOutput");
+    } finally {
+      clearTimeout(transitionTimer);
+    }
+  });
 });

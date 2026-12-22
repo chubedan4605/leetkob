@@ -127,6 +127,8 @@ export const JudgeJobPayloadSchema = z.object({
       isSample: z.boolean(),
     }),
   ),
+  traceparent: z.string().optional(),
+  enqueuedAt: z.string().datetime().optional(),
 });
 export type JudgeJobPayload = z.infer<typeof JudgeJobPayloadSchema>;
 
@@ -146,6 +148,7 @@ export const JudgeResultPayloadSchema = z.object({
   compileMessage: z.string().optional(),
   testResults: z.array(JudgeTestCaseVerdictSchema),
   completedAt: z.string().datetime(),
+  traceparent: z.string().optional(),
 });
 export type JudgeResultPayload = z.infer<typeof JudgeResultPayloadSchema>;
 
@@ -191,6 +194,7 @@ export const CheckerJobPayloadSchema = z.object({
   labSpentCostUsd: z.number().nonnegative().optional(),
   labMaxCostUsd: z.number().positive().optional(),
   enqueuedAt: z.string().datetime().optional(),
+  traceparent: z.string().optional(),
 });
 export type CheckerJobPayload = z.infer<typeof CheckerJobPayloadSchema>;
 
@@ -222,3 +226,53 @@ export const ProblemDetailsSchema = z.object({
   errors: z.array(z.object({ field: z.string(), message: z.string() })).optional(),
 });
 export type ProblemDetails = z.infer<typeof ProblemDetailsSchema>;
+
+// --- Release Version Contract (PA#5 Criterion 1 / PA5-T01 & PA5-T10) ---
+export const VersionResponseSchema = z.object({
+  service: z.string().min(1),
+  commit: z.string().min(1),
+  shortCommit: z.string().min(1),
+  tag: z.string().min(1),
+  builtAt: z.string().min(1),
+});
+export type VersionResponse = z.infer<typeof VersionResponseSchema>;
+
+// --- Appeals & Post-Publish Grade Override Contracts (Theo FAQ-12, FAQ-13, FAQ-14) ---
+export const AppealStatusSchema = z.enum(["PENDING", "ACCEPTED", "REJECTED"]);
+export type AppealStatus = z.infer<typeof AppealStatusSchema>;
+
+export const CreateAppealBodySchema = z.object({
+  constraintCode: z.string().trim().min(1, "constraintCode is required").max(32),
+  reason: z.string().trim().min(1, "Appeal explanation is required").max(2000),
+});
+export type CreateAppealBody = z.infer<typeof CreateAppealBodySchema>;
+
+export const ResolveAppealBodySchema = z.object({
+  decision: z.enum(["ACCEPTED", "REJECTED"]),
+  reason: z.string().trim().min(1, "TA resolution reason is required").max(2000),
+});
+export type ResolveAppealBody = z.infer<typeof ResolveAppealBodySchema>;
+
+export const ManualGradeOverrideBodySchema = z.object({
+  finalScore: z.number().min(0).max(10),
+  reason: z.string().trim().min(1, "Manual grade override reason is required").max(2000),
+});
+export type ManualGradeOverrideBody = z.infer<typeof ManualGradeOverrideBodySchema>;
+
+export const APPEAL_ERROR_CODES = {
+  FORBIDDEN_ROLE: "FORBIDDEN_ROLE",
+  NOT_CLASS_TA: "NOT_CLASS_TA",
+  NOT_SUBMISSION_OWNER: "NOT_SUBMISSION_OWNER",
+  SUBMISSION_NOT_FOUND: "SUBMISSION_NOT_FOUND",
+  LAB_NOT_FOUND: "LAB_NOT_FOUND",
+  GRADES_NOT_PUBLISHED: "GRADES_NOT_PUBLISHED",
+  APPEAL_WINDOW_CLOSED: "APPEAL_WINDOW_CLOSED",
+  APPEAL_ALREADY_EXISTS: "APPEAL_ALREADY_EXISTS",
+  APPEAL_REASON_TOO_SHORT: "APPEAL_REASON_TOO_SHORT",
+  DEDUCTION_NOT_FOUND: "DEDUCTION_NOT_FOUND",
+  APPEAL_NOT_FOUND: "APPEAL_NOT_FOUND",
+  APPEAL_ALREADY_RESOLVED: "APPEAL_ALREADY_RESOLVED",
+  RESOLVE_REASON_REQUIRED: "RESOLVE_REASON_REQUIRED",
+  INVALID_MANUAL_SCORE: "INVALID_MANUAL_SCORE",
+} as const;
+export type AppealErrorCode = (typeof APPEAL_ERROR_CODES)[keyof typeof APPEAL_ERROR_CODES];

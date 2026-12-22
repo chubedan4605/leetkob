@@ -5,10 +5,14 @@ import type {
   JudgeTestCaseVerdict,
   TaDecision,
 } from "@leetkob/contracts";
+import { calculateFinalScore } from "../../domain/grading-rules.js";
 import { selectRandomPassSample } from "../../domain/pass-sampler.js";
 import type {
+  AppealRecord,
+  AuditLogRecord,
   CheckRunRecordInput,
   CreateLabInput,
+  GradeRecord,
   LabRecord,
   ReviewQueueFindingRecord,
   SavedVerdictRecord,
@@ -190,9 +194,17 @@ export class PrismaSubmissionsRepository implements SubmissionsRepository {
   ): Promise<SubmissionRecord | null> {
     const sub = await this.prisma.submission.findUnique({
       where: { labId_studentId_idempotencyKey: { labId, studentId, idempotencyKey } },
-      include: { testResults: true },
+      include: { testResults: { include: { testCase: { select: { orderIndex: true } } } } },
     });
     if (!sub) return null;
+    const mappedResults = sub.testResults
+      .map((tr) => ({
+        orderIndex: tr.testCase.orderIndex,
+        verdict: tr.verdict as JudgeTestCaseVerdict["verdict"],
+        cpuTimeMs: tr.cpuTimeMs,
+        memoryKb: tr.memoryKb,
+      }))
+      .sort((a, b) => a.orderIndex - b.orderIndex);
     return {
       id: sub.id,
       labId: sub.labId,
@@ -206,8 +218,9 @@ export class PrismaSubmissionsRepository implements SubmissionsRepository {
       isCounted: sub.isCounted,
       receivedAt: sub.receivedAt,
       judgedAt: sub.judgedAt,
-      totalTests: sub.testResults.length,
-      passedTests: sub.testResults.filter((t) => t.verdict === "AC").length,
+      totalTests: mappedResults.length,
+      passedTests: mappedResults.filter((t) => t.verdict === "AC").length,
+      testResults: mappedResults,
     };
   }
 
@@ -262,9 +275,17 @@ export class PrismaSubmissionsRepository implements SubmissionsRepository {
   async findSubmissionById(submissionId: string): Promise<SubmissionRecord | null> {
     const sub = await this.prisma.submission.findUnique({
       where: { id: submissionId },
-      include: { testResults: true },
+      include: { testResults: { include: { testCase: { select: { orderIndex: true } } } } },
     });
     if (!sub) return null;
+    const mappedResults = sub.testResults
+      .map((tr) => ({
+        orderIndex: tr.testCase.orderIndex,
+        verdict: tr.verdict as JudgeTestCaseVerdict["verdict"],
+        cpuTimeMs: tr.cpuTimeMs,
+        memoryKb: tr.memoryKb,
+      }))
+      .sort((a, b) => a.orderIndex - b.orderIndex);
     return {
       id: sub.id,
       labId: sub.labId,
@@ -278,33 +299,45 @@ export class PrismaSubmissionsRepository implements SubmissionsRepository {
       isCounted: sub.isCounted,
       receivedAt: sub.receivedAt,
       judgedAt: sub.judgedAt,
-      totalTests: sub.testResults.length,
-      passedTests: sub.testResults.filter((t) => t.verdict === "AC").length,
+      totalTests: mappedResults.length,
+      passedTests: mappedResults.filter((t) => t.verdict === "AC").length,
+      testResults: mappedResults,
     };
   }
 
   async listSubmissionsByLab(labId: string, studentId?: string): Promise<SubmissionRecord[]> {
     const subs = await this.prisma.submission.findMany({
       where: { labId, ...(studentId ? { studentId } : {}) },
-      include: { testResults: true },
+      include: { testResults: { include: { testCase: { select: { orderIndex: true } } } } },
       orderBy: { receivedAt: "desc" },
     });
-    return subs.map((sub) => ({
-      id: sub.id,
-      labId: sub.labId,
-      studentId: sub.studentId,
-      idempotencyKey: sub.idempotencyKey,
-      sourceCode: sub.sourceCode,
-      codeSha256: sub.codeSha256,
-      codeByteLength: sub.codeByteLength,
-      verdict: sub.verdict,
-      compileMessage: sub.compileMessage,
-      isCounted: sub.isCounted,
-      receivedAt: sub.receivedAt,
-      judgedAt: sub.judgedAt,
-      totalTests: sub.testResults.length,
-      passedTests: sub.testResults.filter((t) => t.verdict === "AC").length,
-    }));
+    return subs.map((sub) => {
+      const mappedResults = sub.testResults
+        .map((tr) => ({
+          orderIndex: tr.testCase.orderIndex,
+          verdict: tr.verdict as JudgeTestCaseVerdict["verdict"],
+          cpuTimeMs: tr.cpuTimeMs,
+          memoryKb: tr.memoryKb,
+        }))
+        .sort((a, b) => a.orderIndex - b.orderIndex);
+      return {
+        id: sub.id,
+        labId: sub.labId,
+        studentId: sub.studentId,
+        idempotencyKey: sub.idempotencyKey,
+        sourceCode: sub.sourceCode,
+        codeSha256: sub.codeSha256,
+        codeByteLength: sub.codeByteLength,
+        verdict: sub.verdict,
+        compileMessage: sub.compileMessage,
+        isCounted: sub.isCounted,
+        receivedAt: sub.receivedAt,
+        judgedAt: sub.judgedAt,
+        totalTests: mappedResults.length,
+        passedTests: mappedResults.filter((t) => t.verdict === "AC").length,
+        testResults: mappedResults,
+      };
+    });
   }
 
   /**
@@ -673,11 +706,564 @@ export class PrismaSubmissionsRepository implements SubmissionsRepository {
     return newlySampledIds;
   }
 
-  async markLabPublished(labId: string, publishedAt: Date): Promise<{ alreadyPublished: boolean }> {
-    const updated = await this.prisma.lab.updateMany({
-      where: { id: labId, publishedAt: null },
-      data: { publishedAt },
+  async closeLabEarly(labId: string, actorId: string, closedAt: Date): Promise<LabRecord | null> {
+    const targetDueAt = new Date(closedAt.getTime() - 1000);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.lab.findUnique({
+        where: { id: labId },
+        include: {
+          testCases: { orderBy: { orderIndex: "asc" } },
+          constraints: { where: { isDeleted: false }, orderBy: { code: "asc" } },
+        },
+      });
+      if (!existing) return null;
+
+      const nextDueAt =
+        existing.dueAt.getTime() > targetDueAt.getTime() ? targetDueAt : existing.dueAt;
+      const saved = await tx.lab.update({
+        where: { id: labId },
+        data: { dueAt: nextDueAt },
+        include: {
+          testCases: { orderBy: { orderIndex: "asc" } },
+          constraints: { where: { isDeleted: false }, orderBy: { code: "asc" } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          action: "LAB_CLOSED_EARLY",
+          entityType: "Lab",
+          entityId: labId,
+          beforeJson: { dueAt: existing.dueAt.toISOString() } as Prisma.InputJsonValue,
+          afterJson: { dueAt: saved.dueAt.toISOString() } as Prisma.InputJsonValue,
+          reason: "TA closed lab submissions early.",
+        },
+      });
+
+      return saved;
     });
-    return { alreadyPublished: updated.count === 0 };
+
+    return updated ? mapPrismaLab(updated) : null;
+  }
+
+  /**
+   * Theo FAQ-04, FAQ-11 & FAQ-12 (PA5-T02):
+   * Atomically computes & upserts `Grade` for all counted submissions, sets `lab.publishedAt`,
+   * and writes `AuditLog` in a single PostgreSQL transaction (idempotent on replay).
+   */
+  async markLabPublished(
+    labId: string,
+    publishedAt: Date,
+    actorId?: string,
+  ): Promise<{ alreadyPublished: boolean; publishedAt: Date; gradedCount: number }> {
+    return this.prisma.$transaction(async (tx) => {
+      const lab = await tx.lab.findUnique({ where: { id: labId } });
+      if (!lab) {
+        throw new Error("Lab not found");
+      }
+      if (lab.publishedAt !== null) {
+        return { alreadyPublished: true, publishedAt: lab.publishedAt, gradedCount: 0 };
+      }
+
+      const countedSubs = await tx.submission.findMany({
+        where: { labId, isCounted: true },
+        include: {
+          findings: {
+            where: { taDecision: "APPROVED_VIOLATION" },
+            include: { constraint: true },
+          },
+        },
+      });
+
+      for (const sub of countedSubs) {
+        const finalScore = calculateFinalScore({
+          verdict: sub.verdict,
+          confirmedDeductions: sub.findings.map((f) => ({
+            constraintId: f.constraint.code,
+            deduction: f.constraint.deduction,
+          })),
+        });
+
+        await tx.grade.upsert({
+          where: { labId_studentId: { labId, studentId: sub.studentId } },
+          update: {
+            submissionId: sub.id,
+            finalScore,
+            isManualOverride: false,
+            overrideReason: null,
+          },
+          create: {
+            labId,
+            submissionId: sub.id,
+            studentId: sub.studentId,
+            finalScore,
+            isManualOverride: false,
+            overrideReason: null,
+          },
+        });
+      }
+
+      await tx.lab.update({
+        where: { id: labId },
+        data: { publishedAt },
+      });
+
+      if (actorId) {
+        await tx.auditLog.create({
+          data: {
+            actorId,
+            action: "LAB_PUBLISHED",
+            entityType: "Lab",
+            entityId: labId,
+            beforeJson: { publishedAt: null } as Prisma.InputJsonValue,
+            afterJson: {
+              publishedAt: publishedAt.toISOString(),
+              gradedCount: countedSubs.length,
+            } as Prisma.InputJsonValue,
+          },
+        });
+      }
+
+      return { alreadyPublished: false, publishedAt, gradedCount: countedSubs.length };
+    });
+  }
+
+  async findGradeBySubmissionId(submissionId: string): Promise<GradeRecord | null> {
+    const row = await this.prisma.grade.findUnique({ where: { submissionId } });
+    if (!row) return null;
+    return {
+      id: row.id,
+      labId: row.labId,
+      submissionId: row.submissionId,
+      studentId: row.studentId,
+      finalScore: row.finalScore,
+      isManualOverride: row.isManualOverride,
+      overrideReason: row.overrideReason,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  async listGradesByLab(labId: string): Promise<GradeRecord[]> {
+    const rows = await this.prisma.grade.findMany({ where: { labId } });
+    return rows.map((row) => ({
+      id: row.id,
+      labId: row.labId,
+      submissionId: row.submissionId,
+      studentId: row.studentId,
+      finalScore: row.finalScore,
+      isManualOverride: row.isManualOverride,
+      overrideReason: row.overrideReason,
+      updatedAt: row.updatedAt,
+    }));
+  }
+
+  private async mapAppealsWithResolvers(
+    rows: Array<{
+      id: string;
+      findingId: string;
+      studentId: string;
+      studentReason: string;
+      status: "PENDING" | "ACCEPTED" | "REJECTED";
+      taResponse: string | null;
+      resolvedById: string | null;
+      createdAt: Date;
+      resolvedAt: Date | null;
+      student: { email: string; fullName: string };
+      finding: {
+        submissionId: string;
+        evidenceJson: Prisma.JsonValue;
+        submission: { labId: string };
+        constraint: { code: string; description: string; deduction: number };
+      };
+    }>,
+  ): Promise<AppealRecord[]> {
+    const resolverIds = [
+      ...new Set(rows.map((r) => r.resolvedById).filter((id): id is string => Boolean(id))),
+    ];
+    const resolverNames = new Map<string, string>();
+    if (resolverIds.length > 0) {
+      const users = await this.prisma.user.findMany({
+        where: { id: { in: resolverIds } },
+        select: { id: true, fullName: true },
+      });
+      for (const u of users) {
+        resolverNames.set(u.id, u.fullName);
+      }
+    }
+
+    return rows.map((row) => ({
+      id: row.id,
+      findingId: row.findingId,
+      labId: row.finding.submission.labId,
+      submissionId: row.finding.submissionId,
+      studentId: row.studentId,
+      studentEmail: row.student.email,
+      studentName: row.student.fullName,
+      constraintCode: row.finding.constraint.code,
+      constraintText: row.finding.constraint.description,
+      deduction: row.finding.constraint.deduction,
+      evidence: parseEvidenceJson(row.finding.evidenceJson),
+      studentReason: row.studentReason,
+      status: row.status,
+      taResponse: row.taResponse,
+      resolvedById: row.resolvedById,
+      resolvedByName: row.resolvedById ? (resolverNames.get(row.resolvedById) ?? null) : null,
+      createdAt: row.createdAt,
+      resolvedAt: row.resolvedAt,
+    }));
+  }
+
+  async findAppealById(appealId: string): Promise<AppealRecord | null> {
+    const row = await this.prisma.appeal.findUnique({
+      where: { id: appealId },
+      include: {
+        student: { select: { email: true, fullName: true } },
+        finding: {
+          include: {
+            submission: { select: { labId: true } },
+            constraint: { select: { code: true, description: true, deduction: true } },
+          },
+        },
+      },
+    });
+    if (!row) return null;
+    const [mapped] = await this.mapAppealsWithResolvers([row]);
+    return mapped ?? null;
+  }
+
+  async findAppealByFindingId(findingId: string): Promise<AppealRecord | null> {
+    const row = await this.prisma.appeal.findUnique({
+      where: { findingId },
+      include: {
+        student: { select: { email: true, fullName: true } },
+        finding: {
+          include: {
+            submission: { select: { labId: true } },
+            constraint: { select: { code: true, description: true, deduction: true } },
+          },
+        },
+      },
+    });
+    if (!row) return null;
+    const [mapped] = await this.mapAppealsWithResolvers([row]);
+    return mapped ?? null;
+  }
+
+  async listAppealsByLab(labId: string): Promise<AppealRecord[]> {
+    const rows = await this.prisma.appeal.findMany({
+      where: { finding: { submission: { labId } } },
+      include: {
+        student: { select: { email: true, fullName: true } },
+        finding: {
+          include: {
+            submission: { select: { labId: true } },
+            constraint: { select: { code: true, description: true, deduction: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return this.mapAppealsWithResolvers(rows);
+  }
+
+  async listAppealsBySubmission(submissionId: string): Promise<AppealRecord[]> {
+    const rows = await this.prisma.appeal.findMany({
+      where: { finding: { submissionId } },
+      include: {
+        student: { select: { email: true, fullName: true } },
+        finding: {
+          include: {
+            submission: { select: { labId: true } },
+            constraint: { select: { code: true, description: true, deduction: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return this.mapAppealsWithResolvers(rows);
+  }
+
+  async createAppeal(input: {
+    findingId: string;
+    studentId: string;
+    studentReason: string;
+    createdAt: Date;
+  }): Promise<AppealRecord> {
+    const created = await this.prisma.$transaction(async (tx) => {
+      const appeal = await tx.appeal.create({
+        data: {
+          findingId: input.findingId,
+          studentId: input.studentId,
+          studentReason: input.studentReason,
+          status: "PENDING",
+          createdAt: input.createdAt,
+        },
+        include: {
+          student: { select: { email: true, fullName: true } },
+          finding: {
+            include: {
+              submission: { select: { labId: true } },
+              constraint: { select: { code: true, description: true, deduction: true } },
+            },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: input.studentId,
+          action: "APPEAL_CREATED",
+          entityType: "Appeal",
+          entityId: appeal.id,
+          afterJson: {
+            findingId: input.findingId,
+            submissionId: appeal.finding.submissionId,
+            constraintCode: appeal.finding.constraint.code,
+          } as Prisma.InputJsonValue,
+          reason: input.studentReason,
+        },
+      });
+
+      return appeal;
+    });
+
+    const [mapped] = await this.mapAppealsWithResolvers([created]);
+    return mapped!;
+  }
+
+  async resolveAppeal(input: {
+    appealId: string;
+    taUserId: string;
+    decision: "ACCEPTED" | "REJECTED";
+    reason: string;
+    resolvedAt: Date;
+  }): Promise<{
+    appeal: AppealRecord;
+    grade: GradeRecord | null;
+    oldScore: number | null;
+    newScore: number | null;
+  } | null> {
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.appeal.findUnique({
+        where: { id: input.appealId },
+        include: {
+          student: { select: { email: true, fullName: true } },
+          finding: {
+            include: {
+              submission: { include: { grade: true } },
+              constraint: { select: { code: true, description: true, deduction: true } },
+            },
+          },
+        },
+      });
+      if (!existing) return null;
+
+      const updatedAppeal = await tx.appeal.update({
+        where: { id: input.appealId },
+        data: {
+          status: input.decision,
+          taResponse: input.reason,
+          resolvedById: input.taUserId,
+          resolvedAt: input.resolvedAt,
+        },
+        include: {
+          student: { select: { email: true, fullName: true } },
+          finding: {
+            include: {
+              submission: { select: { labId: true } },
+              constraint: { select: { code: true, description: true, deduction: true } },
+            },
+          },
+        },
+      });
+
+      const submission = existing.finding.submission;
+      const oldScore = submission.grade?.finalScore ?? null;
+      let newScore = oldScore;
+      let updatedGrade: GradeRecord | null = submission.grade
+        ? {
+            id: submission.grade.id,
+            labId: submission.grade.labId,
+            submissionId: submission.grade.submissionId,
+            studentId: submission.grade.studentId,
+            finalScore: submission.grade.finalScore,
+            isManualOverride: submission.grade.isManualOverride,
+            overrideReason: submission.grade.overrideReason,
+            updatedAt: submission.grade.updatedAt,
+          }
+        : null;
+
+      if (input.decision === "ACCEPTED") {
+        await tx.finding.update({
+          where: { id: existing.findingId },
+          data: {
+            taDecision: "REJECTED",
+            reviewedById: input.taUserId,
+            reviewedAt: input.resolvedAt,
+          },
+        });
+
+        const remainingViolations = await tx.finding.findMany({
+          where: { submissionId: submission.id, taDecision: "APPROVED_VIOLATION" },
+          include: { constraint: true },
+        });
+        newScore = calculateFinalScore({
+          verdict: submission.verdict,
+          confirmedDeductions: remainingViolations.map((f) => ({
+            constraintId: f.constraint.code,
+            deduction: f.constraint.deduction,
+          })),
+        });
+
+        const savedGrade = await tx.grade.upsert({
+          where: { labId_studentId: { labId: submission.labId, studentId: submission.studentId } },
+          update: {
+            submissionId: submission.id,
+            finalScore: newScore,
+            isManualOverride: false,
+            overrideReason: null,
+          },
+          create: {
+            labId: submission.labId,
+            submissionId: submission.id,
+            studentId: submission.studentId,
+            finalScore: newScore,
+            isManualOverride: false,
+            overrideReason: null,
+          },
+        });
+
+        updatedGrade = {
+          id: savedGrade.id,
+          labId: savedGrade.labId,
+          submissionId: savedGrade.submissionId,
+          studentId: savedGrade.studentId,
+          finalScore: savedGrade.finalScore,
+          isManualOverride: savedGrade.isManualOverride,
+          overrideReason: savedGrade.overrideReason,
+          updatedAt: savedGrade.updatedAt,
+        };
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId: input.taUserId,
+          action: input.decision === "ACCEPTED" ? "APPEAL_ACCEPTED" : "APPEAL_REJECTED",
+          entityType: "Submission",
+          entityId: submission.id,
+          beforeJson: { appealStatus: "PENDING", finalScore: oldScore } as Prisma.InputJsonValue,
+          afterJson: {
+            appealId: updatedAppeal.id,
+            appealStatus: input.decision,
+            constraintCode: existing.finding.constraint.code,
+            finalScore: newScore,
+          } as Prisma.InputJsonValue,
+          reason: input.reason,
+        },
+      });
+
+      return { updatedAppeal, updatedGrade, oldScore, newScore };
+    });
+
+    if (!outcome) return null;
+    const [mappedAppeal] = await this.mapAppealsWithResolvers([outcome.updatedAppeal]);
+    return {
+      appeal: mappedAppeal!,
+      grade: outcome.updatedGrade,
+      oldScore: outcome.oldScore,
+      newScore: outcome.newScore,
+    };
+  }
+
+  async overrideSubmissionGrade(input: {
+    labId: string;
+    submissionId: string;
+    taUserId: string;
+    finalScore: number;
+    reason: string;
+    overriddenAt: Date;
+  }): Promise<{ grade: GradeRecord; oldScore: number | null } | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const sub = await tx.submission.findUnique({
+        where: { id: input.submissionId },
+        include: { grade: true },
+      });
+      if (!sub || sub.labId !== input.labId) return null;
+
+      const oldScore = sub.grade?.finalScore ?? null;
+      const normalizedScore = calculateFinalScore({
+        verdict: sub.verdict,
+        confirmedDeductions: [],
+        manualOverride: { score: input.finalScore, reason: input.reason },
+      });
+
+      const saved = await tx.grade.upsert({
+        where: { labId_studentId: { labId: input.labId, studentId: sub.studentId } },
+        update: {
+          submissionId: sub.id,
+          finalScore: normalizedScore,
+          isManualOverride: true,
+          overrideReason: input.reason,
+        },
+        create: {
+          labId: input.labId,
+          submissionId: sub.id,
+          studentId: sub.studentId,
+          finalScore: normalizedScore,
+          isManualOverride: true,
+          overrideReason: input.reason,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: input.taUserId,
+          action: "GRADE_MANUAL_OVERRIDE",
+          entityType: "Submission",
+          entityId: sub.id,
+          beforeJson: { finalScore: oldScore } as Prisma.InputJsonValue,
+          afterJson: {
+            finalScore: normalizedScore,
+            isManualOverride: true,
+          } as Prisma.InputJsonValue,
+          reason: input.reason,
+        },
+      });
+
+      return {
+        grade: {
+          id: saved.id,
+          labId: saved.labId,
+          submissionId: saved.submissionId,
+          studentId: saved.studentId,
+          finalScore: saved.finalScore,
+          isManualOverride: saved.isManualOverride,
+          overrideReason: saved.overrideReason,
+          updatedAt: saved.updatedAt,
+        },
+        oldScore,
+      };
+    });
+  }
+
+  async listAuditLogsForEntity(entityType: string, entityId: string): Promise<AuditLogRecord[]> {
+    const rows = await this.prisma.auditLog.findMany({
+      where: { entityType, entityId },
+      include: { actor: { select: { fullName: true } } },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      actorId: row.actorId,
+      actorName: row.actor.fullName,
+      action: row.action,
+      entityType: row.entityType,
+      entityId: row.entityId,
+      beforeJson: (row.beforeJson as Record<string, unknown> | null) ?? null,
+      afterJson: (row.afterJson as Record<string, unknown> | null) ?? null,
+      reason: row.reason,
+      createdAt: row.createdAt,
+    }));
   }
 }

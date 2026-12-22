@@ -4,7 +4,14 @@ import { buildApp } from "../../app.js";
 import { InMemorySubmissionsRepository } from "../submissions/submissions.repository.js";
 import { hashPassword, signAccessToken, verifyAccessToken, verifyPassword } from "./auth.crypto.js";
 import { InMemoryAuthRepository } from "./auth.repository.js";
-import { DEMO_ACCOUNTS, DEMO_CLASSES, seedInMemoryDemoAccounts } from "./test-accounts.js";
+import {
+  buildLoadTestAccounts,
+  DEMO_ACCOUNTS,
+  DEMO_CLASSES,
+  LOAD_TEST_CLASS,
+  resolveSeedPassword,
+  seedInMemoryDemoAccounts,
+} from "./test-accounts.js";
 
 const TEST_JWT_SECRET = "unit-test-jwt-secret-32-bytes-minimum";
 const LAB_CLASS_A_ID = "22222222-2222-4222-8222-222222222201";
@@ -151,5 +158,31 @@ describe("PA#3 T02 — Auth, JWT & Class-Scoped RBAC", () => {
     expect(ta2Queue.statusCode).toBe(403);
     expect(ta2Queue.headers["content-type"]).toContain("application/problem+json");
     expect(ProblemDetailsSchema.parse(ta2Queue.json()).code).toBe("NOT_CLASS_TA");
+  });
+
+  it("generates 1 TA + 80 distinct load-test students in CS101-LOAD with MARKING_SEED_PASSWORD override (PA5-T08)", () => {
+    expect(LOAD_TEST_CLASS.code).toBe("CS101-LOAD");
+    expect(resolveSeedPassword("Fallback123!", {})).toBe("Fallback123!");
+    expect(resolveSeedPassword("Fallback123!", { MARKING_SEED_PASSWORD: "MarkingPass99!" })).toBe(
+      "MarkingPass99!",
+    );
+
+    const loadAccounts = buildLoadTestAccounts("LoadSecret123!");
+    const tas = loadAccounts.filter((a) => a.memberships.some((m) => m.role === "TA"));
+    const students = loadAccounts.filter((a) => a.memberships.some((m) => m.role === "STUDENT"));
+
+    expect(tas).toHaveLength(1);
+    expect(tas[0]?.email).toBe("ta-load@leetkob.test");
+    expect(students).toHaveLength(80);
+    expect(students[0]?.email).toBe("loadstudent01@leetkob.test");
+    expect(students[79]?.email).toBe("loadstudent80@leetkob.test");
+
+    const uniqueIds = new Set(loadAccounts.map((a) => a.id));
+    const uniqueEmails = new Set(loadAccounts.map((a) => a.email));
+    const uniqueCodes = new Set(students.map((a) => a.studentCode));
+    expect(uniqueIds.size).toBe(81);
+    expect(uniqueEmails.size).toBe(81);
+    expect(uniqueCodes.size).toBe(80);
+    expect(students.every((s) => s.password === "LoadSecret123!")).toBe(true);
   });
 });

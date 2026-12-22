@@ -2,6 +2,7 @@
 # Verifies a checker dataset: every solution compiles and passes its problem's tests,
 # and labels.jsonl has exactly one line per (solution, constraint) pair with valid line numbers.
 # Usage: scripts/check-dev-set.sh [dataset_dir]   (default: apps/checker/dev_set)
+# Label files: team format {verdict, valid_lines:[int]} or published format {label, evidence:[{line,text}]}.
 # A solution may start with `// compile: -std=c++NN` to override the default -std=c++17.
 set -euo pipefail
 
@@ -114,14 +115,17 @@ for number, raw in enumerate(labels_path.read_text(encoding="utf-8").splitlines(
         errors.append(f"labels.jsonl:{number}: unknown pair {pair}")
         continue
     expected_pairs[pair] += 1
-    verdict = row.get("verdict")
+    verdict = row.get("verdict", row.get("label"))
+    if "valid_lines" in row:
+        lines = row["valid_lines"]
+    else:
+        lines = [e.get("line") if isinstance(e, dict) else e for e in row.get("evidence") or []]
     if verdict == "pass":
         passes += 1
-        if row.get("valid_lines"):
-            errors.append(f"labels.jsonl:{number}: pass label must not carry valid_lines")
+        if lines:
+            errors.append(f"labels.jsonl:{number}: pass label must not carry evidence lines")
     elif verdict == "violation":
         violations += 1
-        lines = row.get("valid_lines")
         if not lines:
             errors.append(f"labels.jsonl:{number}: violation {pair} has no valid_lines")
         else:

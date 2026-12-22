@@ -29,6 +29,18 @@ def extract_forbidden_symbols(description: str) -> list[str]:
     return cleaned
 
 
+# Banned C++ keywords are statements, not names: they are decided on the AST node type.
+_KEYWORD_NODE_TYPES: dict[str, frozenset[str]] = {
+    "for": frozenset({"for_statement", "for_range_loop"}),
+    "while": frozenset({"while_statement", "do_statement"}),
+    "do": frozenset({"do_statement"}),
+    "goto": frozenset({"goto_statement"}),
+    "switch": frozenset({"switch_statement"}),
+    "break": frozenset({"break_statement"}),
+    "continue": frozenset({"continue_statement"}),
+}
+
+
 def _node_text(node: Node, source_bytes: bytes) -> str:
     return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
@@ -78,6 +90,7 @@ def check_forbidden_constraint(
             unqualified_forbidden.add(sym)
 
     user_defined_functions: set[str] = set()
+    user_defined_members: set[str] = set()
     has_using_namespace_std = False
     using_imported_symbols: set[str] = set()  # e.g. `using std::sort;` -> "sort"
     namespace_aliases: dict[str, str] = {}  # alias -> target namespace
@@ -92,6 +105,20 @@ def check_forbidden_constraint(
                 fn_name = _extract_declared_function_name(decl, source_bytes)
                 if fn_name:
                     user_defined_functions.add(fn_name)
+
+        elif node.type in ("struct_specifier", "class_specifier", "enum_specifier"):
+            name_node = node.child_by_field_name("name")
+            if name_node is not None:
+                user_defined_functions.add(_node_text(name_node, source_bytes))
+
+        elif node.type in ("alias_declaration", "type_definition"):
+            decl = node.child_by_field_name("name") or node.child_by_field_name("declarator")
+            if decl is not None:
+                user_defined_functions.add(_node_text(decl, source_bytes))
+
+        elif node.type == "field_identifier" and node.parent is not None and node.parent.type != "field_expression":
+            # A member the student declares (`int rbegin() {...}`) is not the library's member.
+            user_defined_members.add(_node_text(node, source_bytes))
 
         elif node.type == "using_declaration":
             txt = _node_text(node, source_bytes)
@@ -156,6 +183,10 @@ def check_forbidden_constraint(
             return outer in allowed
         return False
 
+    _banned_node_types = frozenset().union(
+        *(_KEYWORD_NODE_TYPES.get(sym, frozenset()) for sym in unqualified_forbidden)
+    )
+
     def scan_usages(node: Node) -> None:
         if node.type == "call_expression":
             fn_node = node.child_by_field_name("function")
@@ -179,6 +210,29 @@ def check_forbidden_constraint(
                             has_using_namespace_std or base_fn in using_imported_symbols
                         ):
                             violating_lines.add(fn_node.start_point[0] + 1)
+
+        elif node.type in _banned_node_types:
+            violating_lines.add(node.start_point[0] + 1)
+
+        elif node.type == "field_expression":
+            field = node.child_by_field_name("field")
+            name = _node_text(field, source_bytes) if field is not None else ""
+            if name in unqualified_forbidden and name not in user_defined_members:
+                violating_lines.add(node.start_point[0] + 1)
+
+        elif (
+            node.type == "type_identifier"
+            and node.parent is not None
+            and node.parent.type != "qualified_identifier"
+        ):
+            # Unqualified library type (`vector<int>`): only the library's when `std` is in scope.
+            name = _node_text(node, source_bytes)
+            if (
+                name in qualified_forbidden
+                and name not in user_defined_functions
+                and (has_using_namespace_std or name in using_imported_symbols)
+            ):
+                violating_lines.add(node.start_point[0] + 1)
 
         elif node.type == "qualified_identifier":
             # Also catch passing `&std::sort` as function pointer without direct call_expression

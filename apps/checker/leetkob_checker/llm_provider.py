@@ -7,6 +7,7 @@ from typing import Callable, Literal, Protocol
 
 from pydantic import BaseModel, Field, create_model
 
+from .call_log import CallMeta, ProviderReply
 from .sanitizer import format_numbered_code_for_prompt
 from .schemas import ConstraintSpec, EvidenceItem, VerdictLiteral
 
@@ -18,6 +19,8 @@ RULES:
 4. If the code satisfies the constraint, return 'pass'.
 5. When ambiguous, macro-obfuscated beyond certainty, or amortized-analysis uncertain, return 'unsure' (0 false positives is the highest priority).
 6. In the `constraint` field return only the constraint id exactly as listed (e.g. `C2`), never its text.
+7. Read each constraint literally and judge ONLY what it states. Do not invent unstated rules about how input is read or stored: a variable that reads or holds the input data (for example one value or one word read with `cin >>`) is that data's own storage, not an extra or second buffer, unless the constraint explicitly restricts how input is read or stored.
+8. Judge each listed constraint on its own text only. Using a facility that some other rule may forbid is not, by itself, a violation of this constraint.
 """
 
 
@@ -146,4 +149,10 @@ class GeminiProvider:
         in_tok = (usage.prompt_token_count if usage else None) or 2500
         out_tok = (usage.candidates_token_count if usage else None) or 400
         est_cost = (in_tok / 1_000_000) * 0.25 + (out_tok / 1_000_000) * 1.50
-        return raw_json, est_cost
+        meta = CallMeta(
+            model=self.model_name,
+            request_id=getattr(response, "response_id", None),
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+        )
+        return ProviderReply(raw_json, est_cost, meta)
