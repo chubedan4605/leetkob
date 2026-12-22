@@ -58,6 +58,41 @@ def _extract_declared_function_name(declarator: Node, source_bytes: bytes) -> st
     return None
 
 
+_USER_TYPE_NODES = ("struct_specifier", "class_specifier", "union_specifier")
+_DECLARATION_NODES = (
+    "declaration",
+    "parameter_declaration",
+    "optional_parameter_declaration",
+    "field_declaration",
+    "for_range_loop",
+)
+
+
+def _declared_variable_name(declarator: Node | None, source_bytes: bytes) -> str | None:
+    """Name declared by `x`, `*x`, `&x`, `x[3]`, `x = init`; None for functions and other shapes."""
+    while declarator is not None:
+        if declarator.type in ("identifier", "field_identifier"):
+            return _node_text(declarator, source_bytes)
+        if declarator.type in ("pointer_declarator", "array_declarator", "init_declarator"):
+            declarator = declarator.child_by_field_name("declarator")
+        elif declarator.type in ("reference_declarator", "parenthesized_declarator"):
+            declarator = declarator.named_children[-1] if declarator.named_children else None
+        else:
+            return None
+    return None
+
+
+def _enclosing_user_type(node: Node, source_bytes: bytes) -> str | None:
+    cur = node.parent
+    while cur is not None:
+        if cur.type in _USER_TYPE_NODES:
+            name = cur.child_by_field_name("name")
+            if name is not None:
+                return _node_text(name, source_bytes)
+        cur = cur.parent
+    return None
+
+
 def check_forbidden_constraint(
     constraint: ConstraintSpec,
     sanitized_code: str,
@@ -90,7 +125,12 @@ def check_forbidden_constraint(
             unqualified_forbidden.add(sym)
 
     user_defined_functions: set[str] = set()
-    user_defined_members: set[str] = set()
+    # Members each user-defined type declares (fields and methods): type name -> member names.
+    type_members: dict[str, set[str]] = {}
+    # Declared type of each variable name: user type name, or None when not a plain user type
+    # (`auto`, `std::string`, ...). shortcut: one flat scope per name, a name declared with
+    # several types is exempt only if all of them are user types declaring the member.
+    variable_types: dict[str, set[str | None]] = {}
     has_using_namespace_std = False
     using_imported_symbols: set[str] = set()  # e.g. `using std::sort;` -> "sort"
     namespace_aliases: dict[str, str] = {}  # alias -> target namespace
@@ -117,8 +157,10 @@ def check_forbidden_constraint(
                 user_defined_functions.add(_node_text(decl, source_bytes))
 
         elif node.type == "field_identifier" and node.parent is not None and node.parent.type != "field_expression":
-            # A member the student declares (`int rbegin() {...}`) is not the library's member.
-            user_defined_members.add(_node_text(node, source_bytes))
+            # A member the student declares (`int rbegin() {...}`) belongs to that type only.
+            owner = _enclosing_user_type(node, source_bytes)
+            if owner is not None:
+                type_members.setdefault(owner, set()).add(_node_text(node, source_bytes))
 
         elif node.type == "using_declaration":
             txt = _node_text(node, source_bytes)
@@ -157,6 +199,18 @@ def check_forbidden_constraint(
                 if len(tokens) >= 3 and unqual in tokens[2:]:
                     violating_lines.add(node.start_point[0] + 1)
 
+        if node.type in _DECLARATION_NODES:
+            type_node = node.child_by_field_name("type")
+            type_name = (
+                _node_text(type_node, source_bytes)
+                if type_node is not None and type_node.type == "type_identifier"
+                else None
+            )
+            for decl in node.children_by_field_name("declarator"):
+                var = _declared_variable_name(decl, source_bytes)
+                if var:
+                    variable_types.setdefault(var, set()).add(type_name)
+
         for child in node.children:
             scan_declarations(child)
 
@@ -187,6 +241,21 @@ def check_forbidden_constraint(
         *(_KEYWORD_NODE_TYPES.get(sym, frozenset()) for sym in unqualified_forbidden)
     )
 
+    def is_user_member(field_node: Node, member: str) -> bool:
+        """True when `obj.member` provably names a member of a user-defined type."""
+        obj = field_node.child_by_field_name("argument")
+        while obj is not None and obj.type in ("parenthesized_expression", "pointer_expression"):
+            obj = obj.named_children[0] if obj.named_children else None
+        if obj is None:
+            return False
+        if obj.type == "this":
+            owner = _enclosing_user_type(field_node, source_bytes)
+            return owner is not None and member in type_members.get(owner, set())
+        if obj.type != "identifier":
+            return False
+        types = variable_types.get(_node_text(obj, source_bytes))
+        return bool(types) and all(t is not None and member in type_members.get(t, set()) for t in types)
+
     def scan_usages(node: Node) -> None:
         if node.type == "call_expression":
             fn_node = node.child_by_field_name("function")
@@ -202,7 +271,9 @@ def check_forbidden_constraint(
                         violating_lines.add(fn_node.start_point[0] + 1)
                 else:
                     # Unqualified call `sort(...)` or `qsort(...)`
-                    if base_fn in unqualified_forbidden and base_fn not in user_defined_functions:
+                    owner = _enclosing_user_type(node, source_bytes)
+                    own_member = owner is not None and base_fn in type_members.get(owner, set())
+                    if base_fn in unqualified_forbidden and base_fn not in user_defined_functions and not own_member:
                         violating_lines.add(fn_node.start_point[0] + 1)
                     elif base_fn in qualified_forbidden:
                         # Only a library call if student didn't write their own `sort` AND `std` is in scope
@@ -217,7 +288,7 @@ def check_forbidden_constraint(
         elif node.type == "field_expression":
             field = node.child_by_field_name("field")
             name = _node_text(field, source_bytes) if field is not None else ""
-            if name in unqualified_forbidden and name not in user_defined_members:
+            if name in unqualified_forbidden and not is_user_member(node, name):
                 violating_lines.add(node.start_point[0] + 1)
 
         elif (
