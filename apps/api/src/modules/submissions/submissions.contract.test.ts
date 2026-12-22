@@ -255,3 +255,65 @@ describe("Contract: POST /api/v1/labs/:labId/submissions & Publish Gate", () => 
     }
   });
 });
+
+describe("Contract: same-key retry racing the first request (unique index)", () => {
+  const code = "#include <iostream>\nint main() { return 0; }";
+  const makeRepo = () => {
+    // The racing first request commits between our idempotency lookup and our insert, so the insert hits
+    // the unique (labId, studentId, idempotencyKey) index and Prisma throws P2002.
+    class RacingRepo extends InMemorySubmissionsRepository {
+      override async createCountedSubmission(
+        input: Parameters<InMemorySubmissionsRepository["createCountedSubmission"]>[0],
+      ): Promise<never> {
+        await super.createCountedSubmission(input);
+        throw Object.assign(new Error("Unique constraint failed"), {
+          code: "P2002",
+          meta: { target: ["labId", "studentId", "idempotencyKey"] },
+        });
+      }
+    }
+    const repo = new RacingRepo();
+    repo.seedLab({
+      id: LAB_ID,
+      classId: CLASS_ID,
+      title: "Lab",
+      opensAt: new Date("2026-11-20T00:00:00.000Z"),
+      dueAt: new Date("2026-11-25T15:00:00.000Z"),
+      publishedAt: null,
+      cpuTimeLimitSeconds: 1,
+      memoryLimitMb: 256,
+    });
+    repo.seedMember(CLASS_ID, ENROLLED_STUDENT_ID, "STUDENT");
+    return repo;
+  };
+  const post = (app: Awaited<ReturnType<typeof buildApp>>, sourceCode = code) =>
+    app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${LAB_ID}/submissions`,
+      headers: {
+        authorization: `Bearer STUDENT:${ENROLLED_STUDENT_ID}`,
+        "idempotency-key": IDEM_KEY_1,
+      },
+      payload: { sourceCode, language: "cpp17" },
+    });
+
+  it("answers an idempotent replay (200) instead of a 500 and enqueues nothing", async () => {
+    const repo = makeRepo();
+    const enqueued: string[] = [];
+    const app = await buildApp({
+      repo,
+      clock: () => new Date("2026-11-25T14:30:00.000Z"),
+      queue: {
+        async enqueueSubmission(job) {
+          enqueued.push(job.submissionId);
+        },
+      },
+    });
+    const res = await post(app);
+    expect(res.statusCode).toBe(200);
+    const body = SubmissionResponseSchema.parse(res.json());
+    expect(body.idempotentReplay).toBe(true);
+    expect(await repo.listSubmissionsByLab(LAB_ID)).toHaveLength(1);
+    expect(enqueued).toHaveLength(0);
+  });
+});

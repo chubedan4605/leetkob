@@ -180,7 +180,13 @@ def test_model_off_zero_calls_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     assert findings[1].source == "LLM"
 
 
-def test_provider_timeout_returns_unsure_without_waiting_for_the_call() -> None:
+def test_provider_timeout_returns_unsure_without_waiting_for_the_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import leetkob_checker.pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "_sleep", lambda _s: None)
+    monkeypatch.delenv("LLM_TIMEOUT_RETRIES", raising=False)
     release = threading.Event()
 
     class HangingProvider:

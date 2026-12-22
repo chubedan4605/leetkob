@@ -140,6 +140,13 @@ export function classifyDockerRunOutcome(
   ) {
     return "TLE";
   }
+  // Any other 137 (SIGKILL) is the memory-cgroup OOM killer: wall/output kills and the CPU hard
+  // limit are handled above, and the pids limit yields EAGAIN, not SIGKILL. The program runs as a
+  // child of sandbox-run.sh (not PID 1), so Docker does not reliably set State.OOMKilled and the
+  // shell only propagates status 137; the exit code is the only signal left.
+  if (outcome.exitCode === 137) {
+    return "MLE";
+  }
   // 153 = 128 + 25 (SIGXFSZ from `ulimit -f`) or any non-zero exit/signal
   if (outcome.exitCode !== 0) {
     return "RE";

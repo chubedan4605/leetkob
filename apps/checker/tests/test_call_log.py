@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,7 @@ def _lines(path: Path) -> list[dict]:
 def _fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pipeline, "_sleep", lambda _s: None)
     monkeypatch.delenv("MODEL_OFF", raising=False)
+    monkeypatch.delenv("LLM_TIMEOUT_RETRIES", raising=False)
 
 
 def test_one_line_per_attempt_with_retry_and_schema_retry(tmp_path: Path) -> None:
@@ -84,14 +86,56 @@ def test_one_line_per_attempt_with_retry_and_schema_retry(tmp_path: Path) -> Non
 
 def test_timeout_attempt_is_logged(tmp_path: Path) -> None:
     path = tmp_path / "calls.jsonl"
-    provider = ScriptedProvider(["hang"])
+    provider = ScriptedProvider(["hang", "hang"])
     findings, _ = _run(provider, CallLog(path), timeout_seconds=0.1)
     provider._release.set()
 
     assert findings[0].unsure_reason == "TIMEOUT"
-    (row,) = _lines(path)
-    assert row["outcome"] == "timeout" and row["latency_ms"] >= 90
+    rows = _lines(path)
+    assert [r["outcome"] for r in rows] == ["timeout", "timeout"]
+    row = rows[0]
+    assert row["latency_ms"] >= 90
     assert row["request_id"] is None and row["model"] == "fake-model"
+
+
+def test_timeout_then_answer_is_retried_and_logged(tmp_path: Path) -> None:
+    path = tmp_path / "calls.jsonl"
+    provider = ScriptedProvider(["hang", VALID])
+    findings, _ = _run(provider, CallLog(path), timeout_seconds=0.1)
+    provider._release.set()
+
+    assert findings[0].verdict == "pass" and findings[0].unsure_reason is None
+    assert provider._steps == []  # exactly 2 attempts
+    assert [r["outcome"] for r in _lines(path)] == ["timeout", "ok"]
+
+
+def test_always_hanging_gives_up_after_timeout_retries_without_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_TIMEOUT_RETRIES", "2")
+    path = tmp_path / "calls.jsonl"
+    provider = ScriptedProvider(["hang"] * 3)
+    started = time.monotonic()
+    findings, _ = _run(provider, CallLog(path), timeout_seconds=0.2)
+    elapsed = time.monotonic() - started
+    provider._release.set()
+
+    assert findings[0].unsure_reason == "TIMEOUT"
+    assert [r["outcome"] for r in _lines(path)] == ["timeout"] * 3
+    assert provider._steps == []
+    assert 0.55 < elapsed < 3 * 0.2 + 0.5  # 3 attempts x timeout, hung threads not awaited
+
+
+def test_timeout_retries_zero_disables_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_TIMEOUT_RETRIES", "0")
+    path = tmp_path / "calls.jsonl"
+    provider = ScriptedProvider(["hang", VALID])
+    findings, _ = _run(provider, CallLog(path), timeout_seconds=0.1)
+    provider._release.set()
+
+    assert findings[0].unsure_reason == "TIMEOUT"
+    assert len(provider._steps) == 1
+    assert [r["outcome"] for r in _lines(path)] == ["timeout"]
 
 
 def test_log_never_contains_message_prompt_code_or_key(tmp_path: Path) -> None:

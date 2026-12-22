@@ -1,5 +1,7 @@
 import type { Redis } from "ioredis";
 import { JudgeJobPayloadSchema, QUEUE_KEYS, type JudgeResultPayload } from "@leetkob/contracts";
+import { instruments, setSpanAttributes, traceparentOf, withSpan } from "@leetkob/telemetry";
+import { judgeLogger } from "./logger.js";
 import { processJudgeJob, type SandboxExecutor } from "./worker.js";
 
 /**
@@ -124,6 +126,7 @@ export class JudgeQueueRunner {
     try {
       parsed = JudgeJobPayloadSchema.parse(JSON.parse(raw));
     } catch (err) {
+      judgeLogger.warn({ err }, "invalid judge job moved to dead-letter queue");
       await this.queue.pushDeadLetter(
         raw,
         err instanceof Error ? err.message : "Invalid JudgeJobPayload JSON",
@@ -138,8 +141,39 @@ export class JudgeQueueRunner {
       return true;
     }
 
-    const result = await processJudgeJob(parsed, this.executor);
-    await this.queue.publishResult(result);
+    const ids = { submissionId: parsed.submissionId, labId: parsed.labId, jobId: parsed.jobId };
+    const log = judgeLogger.child(ids);
+    const startedAt = Date.now();
+    const queueWaitMs = parsed.enqueuedAt ? startedAt - Date.parse(parsed.enqueuedAt) : undefined;
+
+    // judge.job continues the API request's trace; its traceparent travels back in the result.
+    await withSpan(
+      "judge.job",
+      {
+        parentTraceparent: parsed.traceparent ?? null,
+        attributes: {
+          ...ids,
+          ...(queueWaitMs !== undefined ? { "leetkob.queue_wait_ms": queueWaitMs } : {}),
+        },
+      },
+      async (span) => {
+        log.info({ queueWaitMs, testCases: parsed.testCases.length }, "judge job started");
+        const r = await processJudgeJob(parsed, this.executor);
+        const withTrace = { ...r, traceparent: traceparentOf(span) };
+        setSpanAttributes(span, { "leetkob.verdict": r.overallVerdict });
+        await withSpan("judge.result_enqueue", { attributes: ids }, () =>
+          this.queue.publishResult(withTrace),
+        );
+        const seconds = (Date.now() - startedAt) / 1000;
+        instruments().judgeDuration.record(seconds, { verdict: r.overallVerdict });
+        instruments().judgeJobs.add(1, { verdict: r.overallVerdict });
+        log.info(
+          { verdict: r.overallVerdict, durationMs: Date.now() - startedAt },
+          "judge job finished",
+        );
+        return withTrace;
+      },
+    );
     this.completedSubmissionIds.add(parsed.submissionId);
     await this.queue.ackJob(raw);
     return true;

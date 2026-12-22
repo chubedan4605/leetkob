@@ -17,16 +17,22 @@ leetkob/
 │   ├── judge/            # Judge Worker (TypeScript + hardened Docker C++17 sandbox — KHÔNG DB, KHÔNG LLM Key)
 │   ├── checker/          # Constraint Checker (Python 3.11+ + tree-sitter-cpp + google-genai + CLI + Guardrails)
 │   └── web/              # Giao diện Sinh viên & Hàng chờ duyệt TA chống duyệt mù (React + Vite + Tailwind)
+├── docs/
+│   └── postmortem/       # Post-mortem sự cố thật (PA#5): 2026-12-01 Gemini 503 làm đỏ Eval gate
 ├── eval/
 │   ├── custom_cases/     # Bộ ca tự viết (trap, injection, disguised)
 │   └── runs/             # Lần chạy lưu trữ từ PA#3
 ├── scripts/
 │   ├── eval.mjs          # Bộ chấm Eval Gate (0 trừ oan, Recall >= 90%, Unsure <= 20%)
 │   ├── check-dev-set.sh  # Kiểm tra mọi .cpp biên dịch & qua test, labels.jsonl khớp cặp
-│   └── compare-runs.mjs  # So sánh nhiều lần chạy lặp trên cùng commit
+│   ├── compare-runs.mjs  # So sánh nhiều lần chạy lặp trên cùng commit
+│   ├── deploy.sh         # Deploy một git ref trên server (kèm health check + rollback)
+│   ├── deploy-remote.sh  # Deploy từ laptop qua SSH (một lệnh)
+│   └── rollback.sh       # Quay về bản trước (.deploy/previous)
 ├── infra/
 │   ├── docker-compose.yml
 │   └── caddy/Caddyfile
+├── docs/deploy.md        # Triển khai, cấu hình từng môi trường, rollback
 ├── PA3.md                # Hồ sơ bàn giao PA#3
 ├── PA4.md                # Hồ sơ bàn giao PA#4 (CI Eval Gate, Repeated Runs, Where we stop it, Model Host)
 ├── AGENTS.md             # Quy tắc 3 mức quyền trợ lý AI & ranh giới bảo mật
@@ -118,6 +124,7 @@ Container `leetkob-checker` chỉ gửi request HTTPS (`v1beta`) tới đúng du
   - `LLM_MIN_INTERVAL_SECONDS=4.5`
   - `LLM_TRANSIENT_RETRIES=3`
   - `LLM_RETRY_BASE_SECONDS=5`
+  - `LLM_TIMEOUT_RETRIES=1` (số lần thử lại khi một lệnh gọi mô hình quá `LLM_TIMEOUT_SECONDS`; `0` = tắt)
   - `LAB_MAX_COST_USD=1.00`
 
 ### Bộ dev set đã công bố (`leetkob-eval/`) và `eval.mjs` gốc

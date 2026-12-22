@@ -14,9 +14,20 @@ from pydantic import ValidationError
 from . import PROMPT_VERSION
 from .jobs import QUEUE_KEYS, CheckerJob, CheckerResult, CheckerResultItem
 from .llm_provider import SemanticLLMProvider
+from .logging_json import configure_logging, log_context
 from .pipeline import check_submission_constraints
 from .sanitizer import sanitize_cpp_preserving_lines
 from .schemas import ConstraintSpec
+from .telemetry import (
+    context_from_traceparent,
+    current_traceparent,
+    record_job_duration,
+    record_span_error,
+    safe_attrs,
+    safe_init_telemetry,
+    start_call_stats,
+    tracer,
+)
 
 logger = logging.getLogger("leetkob_checker.worker")
 
@@ -155,6 +166,61 @@ def _run_job(
     )
 
 
+def _traced_job(
+    job: CheckerJob,
+    provider_factory: Callable[[], SemanticLLMProvider],
+    state: WorkerState,
+    config: WorkerConfig,
+) -> CheckerResult:
+    """Runs one job inside `checker.job`, a child of the API span named by the job's traceparent."""
+    started = time.monotonic()
+    attrs: dict[str, Any] = {
+        "submissionId": job.submission_id,
+        "labId": job.lab_id,
+        "jobId": job.job_id,
+    }
+    if job.enqueued_at:
+        try:
+            enq = datetime.fromisoformat(job.enqueued_at.replace("Z", "+00:00"))
+            attrs["leetkob.queue_wait_ms"] = int((datetime.now(timezone.utc) - enq).total_seconds() * 1000)
+        except ValueError:
+            pass
+    with tracer().start_as_current_span(
+        "checker.job",
+        context=context_from_traceparent(job.traceparent),
+        attributes=safe_attrs(attrs),
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        stats = start_call_stats()
+        logger.info("checker job started", extra={"queueWaitMs": attrs.get("leetkob.queue_wait_ms")})
+        try:
+            result = _run_job(job, provider_factory, state, config)
+        except Exception as exc:
+            record_span_error(span, exc)
+            raise
+        elapsed = time.monotonic() - started
+        result.latency_ms = int(elapsed * 1000)
+        result.input_tokens = stats.input_tokens or None
+        result.output_tokens = stats.output_tokens or None
+        result.model_calls = dict(stats.outcomes) or None
+        if stats.model:
+            result.model = stats.model
+        result.traceparent = current_traceparent()
+        verdicts: dict[str, int] = {}
+        for item in result.results:
+            verdicts[item.verdict] = verdicts.get(item.verdict, 0) + 1
+        span.set_attributes(
+            safe_attrs({"leetkob.cost_usd": result.cost_usd, "leetkob.unsure": verdicts.get("unsure", 0)})
+        )
+        record_job_duration(elapsed)
+        logger.info(
+            "checker job finished",
+            extra={"verdicts": verdicts, "costUsd": result.cost_usd, "latencyMs": result.latency_ms},
+        )
+        return result
+
+
 def process_one(
     redis: Any,
     provider_factory: Callable[[], SemanticLLMProvider],
@@ -177,7 +243,8 @@ def process_one(
             logger.warning("malformed job dead-lettered: %s", _validation_summary(exc))
             _dead_letter(redis, raw, _validation_summary(exc))
         else:
-            result = _run_job(job, provider_factory, state, config)
+            with log_context(submissionId=job.submission_id, labId=job.lab_id, jobId=job.job_id):
+                result = _traced_job(job, provider_factory, state, config)
             redis.lpush(QUEUE_KEYS["results"], result.to_json())
     except Exception as exc:
         # A poison job must leave `processing`, or recover() would replay it forever.
@@ -192,7 +259,8 @@ def process_one(
 def main() -> None:
     import redis as redis_lib
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    configure_logging()
+    safe_init_telemetry()
     config = WorkerConfig.from_env()
     client = redis_lib.Redis.from_url(
         os.environ["REDIS_URL"],

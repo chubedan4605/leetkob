@@ -1,3 +1,4 @@
+import { traceparentOf, withSpan } from "@leetkob/telemetry";
 import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -16,6 +17,7 @@ import type {
   AuditLogRecord,
   GradeRecord,
   ReviewQueueFindingRecord,
+  SubmissionRecord,
   SubmissionsRepository,
 } from "./submissions.repository.js";
 
@@ -194,8 +196,7 @@ export function registerSubmissionRoutes(
     const codeSha256 = crypto.createHash("sha256").update(body.sourceCode, "utf8").digest("hex");
 
     // Idempotency check BEFORE deadline check so retries of an in-time submission succeed cleanly
-    const existing = await deps.repo.findByIdempotencyKey(labId, principal.userId, idempotencyKey);
-    if (existing) {
+    const replayExisting = (existing: SubmissionRecord) => {
       if (existing.codeSha256 !== codeSha256) {
         throw new ProblemError({
           status: 422,
@@ -217,7 +218,10 @@ export function registerSubmissionRoutes(
         idempotentReplay: true,
       };
       return reply.status(200).send(replayResponse);
-    }
+    };
+
+    const existing = await deps.repo.findByIdempotencyKey(labId, principal.userId, idempotencyKey);
+    if (existing) return replayExisting(existing);
 
     // Theo FAQ-03: Hạn được so với thời điểm server nhận bài
     if (receivedAt < lab.opensAt) {
@@ -240,25 +244,53 @@ export function registerSubmissionRoutes(
       });
     }
 
-    const created = await deps.repo.createCountedSubmission({
-      labId,
-      studentId: principal.userId,
-      idempotencyKey,
-      sourceCode: body.sourceCode,
-      codeSha256,
-      codeByteLength,
-      receivedAt,
-    });
+    let created: SubmissionRecord;
+    try {
+      created = await deps.repo.createCountedSubmission({
+        labId,
+        studentId: principal.userId,
+        idempotencyKey,
+        sourceCode: body.sourceCode,
+        codeSha256,
+        codeByteLength,
+        receivedAt,
+      });
+    } catch (err) {
+      // A same-key retry raced the first request past the lookup above and hit the unique
+      // (labId, studentId, idempotencyKey) index (Prisma P2002): the winner's row is the answer.
+      if ((err as { code?: unknown } | null)?.code === "P2002") {
+        const winner = await deps.repo.findByIdempotencyKey(
+          labId,
+          principal.userId,
+          idempotencyKey,
+        );
+        if (winner) return replayExisting(winner);
+      }
+      throw err;
+    }
 
-    await deps.queue.enqueueSubmission({
-      jobId: crypto.randomUUID(),
-      submissionId: created.id,
-      labId: created.labId,
-      sourceCode: created.sourceCode,
-      cpuTimeLimitSeconds: lab.cpuTimeLimitSeconds,
-      memoryLimitMb: lab.memoryLimitMb,
-      testCases: lab.testCases ?? [],
-    });
+    const jobId = crypto.randomUUID();
+    await withSpan(
+      "judge.enqueue",
+      { attributes: { submissionId: created.id, labId: created.labId, jobId } },
+      () =>
+        deps.queue.enqueueSubmission({
+          jobId,
+          submissionId: created.id,
+          labId: created.labId,
+          sourceCode: created.sourceCode,
+          cpuTimeLimitSeconds: lab.cpuTimeLimitSeconds,
+          memoryLimitMb: lab.memoryLimitMb,
+          testCases: lab.testCases ?? [],
+          // Continues this request's trace in the judge; enqueuedAt feeds the queue-age gauge.
+          traceparent: traceparentOf(),
+          enqueuedAt: deps.clock().toISOString(),
+        }),
+    );
+    request.log.info(
+      { submissionId: created.id, labId: created.labId, jobId },
+      "submission accepted and queued for judging",
+    );
 
     const responsePayload: SubmissionResponse = {
       submissionId: created.id,

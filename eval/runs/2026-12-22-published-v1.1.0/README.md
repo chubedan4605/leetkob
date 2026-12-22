@@ -5,3 +5,4 @@
 - Model: gemini-3.1-flash-lite (v1beta). 39 model calls, total cost $0.0153 (checker-stderr.log, call-log.jsonl).
 - Result (eval-report.txt, published eval.mjs exit 1): **2 wrongful deductions** (reverse-words/s02 C2, reverse-words/s04 C2), recall 94.6% (35/37), unsure 2.0% (2/102).
 - Cause: the model treated the variable that reads each input word as "a second buffer". Fixed in the checker prompt (next commit), never in the data.
+- Timed-out calls are logged with cost_usd null; the provider may still bill them, so the total is a lower bound.

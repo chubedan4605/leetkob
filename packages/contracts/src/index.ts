@@ -210,6 +210,10 @@ export const CheckerResultPayloadSchema = z.object({
   inputTokens: z.number().int().nonnegative().optional(),
   outputTokens: z.number().int().nonnegative().optional(),
   latencyMs: z.number().int().nonnegative().optional(),
+  /** Model attempts by outcome (ok, timeout, provider_error, invalid_schema). */
+  modelCalls: z.record(z.number().int().nonnegative()).optional(),
+  /** W3C traceparent of the checker job span, so the API continues the same trace. */
+  traceparent: z.string().optional(),
   sanitizedSource: z.string().optional(),
   rawResponseJson: z.unknown().optional(),
 });

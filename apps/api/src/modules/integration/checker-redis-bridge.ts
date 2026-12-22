@@ -1,5 +1,8 @@
 import crypto from "node:crypto";
 import type { Redis } from "ioredis";
+import { instruments, traceparentOf, withSpan } from "@leetkob/telemetry";
+import { labSpend } from "../observability/lab-spend.js";
+import { apiLogger } from "../../common/logger.js";
 import {
   CHECKER_QUEUE_KEYS,
   CheckerJobPayloadSchema,
@@ -134,6 +137,8 @@ export function parseCheckerResultMessage(raw: string): CheckerResultPayload {
     inputTokens: parsedRaw.inputTokens ?? parsedRaw.input_tokens,
     outputTokens: parsedRaw.outputTokens ?? parsedRaw.output_tokens,
     latencyMs: parsedRaw.latencyMs ?? parsedRaw.latency_ms,
+    modelCalls: parsedRaw.modelCalls ?? parsedRaw.model_calls,
+    traceparent: parsedRaw.traceparent,
     sanitizedSource: parsedRaw.sanitizedSource ?? parsedRaw.sanitized_source,
     rawResponseJson: parsedRaw.rawResponseJson ?? parsedRaw.raw_response_json ?? parsedRaw,
   };
@@ -171,8 +176,9 @@ export function createAcceptedToRedisCheckerConsumer(deps: {
         return;
       }
 
+      const jobId = crypto.randomUUID();
       const job: CheckerJobPayload = CheckerJobPayloadSchema.parse({
-        jobId: crypto.randomUUID(),
+        jobId,
         submissionId: submission.id,
         labId: lab.id,
         statementMd: lab.statementMd ?? lab.title,
@@ -187,7 +193,16 @@ export function createAcceptedToRedisCheckerConsumer(deps: {
         enqueuedAt: clock().toISOString(),
       });
 
-      await deps.checkerTransport.enqueueCheckerJob(JSON.stringify(job));
+      await withSpan(
+        "checker.enqueue",
+        { attributes: { submissionId: submission.id, labId: lab.id, jobId } },
+        async () => {
+          // Taken inside the span so checker.job becomes its child.
+          const traced = { ...job, traceparent: traceparentOf() };
+          await deps.checkerTransport.enqueueCheckerJob(JSON.stringify(traced));
+        },
+      );
+      apiLogger.info({ submissionId: submission.id, labId: lab.id, jobId }, "checker job queued");
     },
   );
 }
@@ -234,44 +249,79 @@ export class CheckerResultConsumer {
       );
       return "dead-lettered";
     }
-    const submission = await this.repo.findSubmissionById(payload.submissionId);
-    if (!submission) {
-      return null;
-    }
+    const ids = { submissionId: payload.submissionId, labId: payload.labId };
+    return withSpan(
+      "findings.store",
+      {
+        parentTraceparent: payload.traceparent ?? null,
+        attributes: {
+          ...ids,
+          jobId: payload.jobId,
+          "gen_ai.request.model": payload.model,
+          "leetkob.cost_usd": payload.costUsd,
+        },
+      },
+      async () => {
+        const submission = await this.repo.findSubmissionById(payload.submissionId);
+        if (!submission) {
+          return null;
+        }
 
-    await this.repo.recordCheckRunAndSpend({
-      submissionId: payload.submissionId,
-      labId: payload.labId,
-      model: payload.model,
-      promptVersion: payload.promptVersion,
-      sanitizedSource: payload.sanitizedSource ?? "",
-      rawResponseJson: payload.rawResponseJson ?? payload,
-      inputTokens: payload.inputTokens ?? 0,
-      outputTokens: payload.outputTokens ?? 0,
-      costUsd: payload.costUsd ?? 0,
-      latencyMs: payload.latencyMs ?? 0,
-    });
-
-    const findingsToStore: Array<Omit<ReviewQueueFindingRecord, "id" | "createdAt">> =
-      payload.results.map((item: CheckerProposalItem) => {
-        // Theo Brief Sec. 3, FAQ-10 & PA#4 Criterion 4:
-        // `pass` verdicts enter unsampled first; the server draws an exact random ceil(10%)
-        // sample across the lab via `ensurePassSamplingForLab` (never per-item Bernoulli).
-        const requiresReview = item.verdict === "violation" || item.verdict === "unsure";
-        return {
-          ...item,
-          labId: payload.labId,
+        await this.repo.recordCheckRunAndSpend({
           submissionId: payload.submissionId,
-          studentId: submission.studentId,
+          labId: payload.labId,
           model: payload.model,
           promptVersion: payload.promptVersion,
-          isSampledPass: false,
-          taDecision: requiresReview ? "PENDING" : "APPROVED_PASS",
-        };
-      });
+          sanitizedSource: payload.sanitizedSource ?? "",
+          rawResponseJson: payload.rawResponseJson ?? payload,
+          inputTokens: payload.inputTokens ?? 0,
+          outputTokens: payload.outputTokens ?? 0,
+          costUsd: payload.costUsd ?? 0,
+          latencyMs: payload.latencyMs ?? 0,
+        });
 
-    const savedFindings = await this.repo.saveReviewQueueFindings(findingsToStore);
-    return { payload, savedFindings };
+        const findingsToStore: Array<Omit<ReviewQueueFindingRecord, "id" | "createdAt">> =
+          payload.results.map((item: CheckerProposalItem) => {
+            // Theo Brief Sec. 3, FAQ-10 & PA#4 Criterion 4:
+            // `pass` verdicts enter unsampled first; the server draws an exact random ceil(10%)
+            // sample across the lab via `ensurePassSamplingForLab` (never per-item Bernoulli).
+            const requiresReview = item.verdict === "violation" || item.verdict === "unsure";
+            return {
+              ...item,
+              labId: payload.labId,
+              submissionId: payload.submissionId,
+              studentId: submission.studentId,
+              model: payload.model,
+              promptVersion: payload.promptVersion,
+              isSampledPass: false,
+              taDecision: requiresReview ? "PENDING" : "APPROVED_PASS",
+            };
+          });
+
+        const savedFindings = await this.repo.saveReviewQueueFindings(findingsToStore);
+
+        const verdicts: Record<string, number> = {};
+        for (const item of payload.results) {
+          verdicts[item.verdict] = (verdicts[item.verdict] ?? 0) + 1;
+          instruments().findings.add(1, { verdict: item.verdict, source: item.source });
+        }
+        const lab = await this.repo.findLabById(payload.labId);
+        if (lab) {
+          labSpend.set(lab.id, { spentUsd: lab.spentCostUsd ?? 0, maxUsd: lab.maxCostUsd ?? 0 });
+        }
+        apiLogger.info(
+          {
+            ...ids,
+            jobId: payload.jobId,
+            verdicts,
+            costUsd: payload.costUsd,
+            model: payload.model,
+          },
+          "checker findings stored",
+        );
+        return { payload, savedFindings };
+      },
+    );
   }
 
   async drainAll(): Promise<ConsumedCheckerEvent[]> {

@@ -1,5 +1,6 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import cors from "@fastify/cors";
+import { registerHttpTelemetry } from "./modules/observability/http-telemetry.js";
 import { problemErrorHandler } from "./common/problem-error.js";
 import { InMemoryAuthRepository, type AuthRepository } from "./modules/auth/auth.repository.js";
 import { registerAppealRoutes } from "./modules/appeals/appeals.routes.js";
@@ -7,6 +8,7 @@ import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { seedInMemoryDemoAccounts } from "./modules/auth/test-accounts.js";
 import { registerLabRoutes } from "./modules/labs/labs.routes.js";
 import { registerReviewRoutes } from "./modules/review/review.routes.js";
+import { registerVersionRoutes } from "./modules/version/version.routes.js";
 import {
   InMemorySubmissionsRepository,
   type SubmissionsRepository,
@@ -22,7 +24,7 @@ export interface BuildAppOptions {
   clock?: () => Date;
   queue?: JudgeQueueEnqueuer;
   jwtSecret?: string;
-  logger?: boolean;
+  logger?: FastifyServerOptions["logger"];
   passSampleRng?: () => number;
   ssePollIntervalMs?: number;
   sseMaxDurationMs?: number;
@@ -38,6 +40,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     origin: process.env.CORS_ORIGIN ?? "http://localhost:5173",
   });
 
+  registerHttpTelemetry(app);
   app.setErrorHandler(problemErrorHandler);
 
   app.get("/health", async () => ({
@@ -62,6 +65,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   };
 
+  registerVersionRoutes(app);
   registerAuthRoutes(app, { authRepo, clock, jwtSecret: options.jwtSecret });
   registerLabRoutes(app, { authRepo, repo, clock, jwtSecret: options.jwtSecret });
   registerReviewRoutes(app, { repo, clock, jwtSecret: options.jwtSecret });

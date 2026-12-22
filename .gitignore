@@ -39,3 +39,6 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Deploy history written on the server by scripts/deploy.sh
+.deploy/
