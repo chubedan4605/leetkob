@@ -16,7 +16,12 @@ int main() {
 `;
 
 const TERMINAL_FREE = new Set(["PENDING", "RUNNING"]);
-const NOT_CALLED_REASONS = new Set(["MODEL_OFF", "COST_BUDGET_EXCEEDED"]);
+// Findings whose unsureReason is one of these never got an answer from the model (PROVIDER_ERROR = checker crash).
+const NOT_CALLED_REASONS = new Set(["MODEL_OFF", "COST_BUDGET_EXCEEDED", "PROVIDER_ERROR"]);
+// After TIMEOUT_SECONDS no new work starts; only the final report reads may use this extra time.
+export const REPORT_GRACE_MS = 45_000;
+// Pass criteria: all N sent within 10 s (rubric).
+export const MAX_SEND_SPREAD_MS = 10_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 // ---------- pure helpers (unit tested) ----------
@@ -97,7 +102,7 @@ export function parseConfig(env = process.env, argv = process.argv.slice(2)) {
     taPassword,
     classCode: str("CLASS_CODE", "CS101-LOAD"),
     source: str("SOURCE"),
-    timeoutSeconds: num("TIMEOUT_SECONDS", 840),
+    timeoutSeconds: num("TIMEOUT_SECONDS", 780),
     labWindowSeconds: num("LAB_WINDOW_SECONDS", 240),
     maxCostUsd: num("LAB_MAX_COST_USD", 1),
     loginConcurrency: Math.floor(num("LOGIN_CONCURRENCY", 8)),
@@ -119,7 +124,12 @@ export function detectDuplicates(perStudent) {
   const students = [];
   let extra = 0;
   let acknowledgedMissing = 0;
+  let unverified = 0;
   for (const s of perStudent) {
+    if (s.listedIds === null || s.listedIds === undefined) {
+      unverified += 1; // the server's list could not be read: nothing can be concluded for this student
+      continue;
+    }
     const created = s.listedIds.filter((id) => !s.preexistingIds.has(id));
     if (created.length > 1) {
       students.push({ email: s.email, submissionIds: created });
@@ -131,16 +141,61 @@ export function detectDuplicates(perStudent) {
     duplicate_submissions: extra,
     students,
     acknowledged_but_not_listed: acknowledgedMissing,
+    unverified_students: unverified,
+    check_complete: unverified === 0,
   };
+}
+
+/** Pure: max(firstSendAt) - min(firstSendAt) over the students that sent, null when nobody sent. */
+export function sendSpreadMs(firstSendTimes) {
+  const t = firstSendTimes.filter((x) => Number.isFinite(x));
+  return t.length ? Math.max(...t) - Math.min(...t) : null;
+}
+
+/** Pure: every reason `pass` is false (empty array = pass). */
+export function computeFailReasons({
+  errors,
+  interrupted,
+  requested,
+  reached,
+  duplicates,
+  serverErrors,
+  spreadMs,
+}) {
+  const why = errors.map((e) => `error: ${e}`);
+  if (interrupted) why.push("run was interrupted before it finished");
+  if (reached !== requested) why.push(`only ${reached}/${requested} reached a final judge result`);
+  if (duplicates.duplicate_submissions > 0)
+    why.push(`${duplicates.duplicate_submissions} submission(s) created twice`);
+  if (duplicates.acknowledged_but_not_listed > 0)
+    why.push(
+      `${duplicates.acknowledged_but_not_listed} acknowledged submission(s) missing from the server's list`,
+    );
+  if (!duplicates.check_complete)
+    why.push(
+      `duplicate check incomplete (${duplicates.unverified_students} student list(s) unread or check not run)`,
+    );
+  if (serverErrors.total > 0)
+    why.push(
+      `${serverErrors.total} 5xx response(s) seen (${JSON.stringify(serverErrors.by_status)}), retried or not`,
+    );
+  if (spreadMs !== null && spreadMs > MAX_SEND_SPREAD_MS)
+    why.push(`send spread ${spreadMs} ms exceeds ${MAX_SEND_SPREAD_MS} ms`);
+  return why;
 }
 
 /** Pure: how many submissions reached the LLM, from review-queue items. */
 export function summariseFindings(items) {
   const bySub = new Map();
   for (const it of items) {
-    const e = bySub.get(it.submissionId) ?? { llmCalled: false, llm: false, any: true };
+    const e = bySub.get(it.submissionId) ?? {
+      llmCalled: false,
+      llm: false,
+      providerError: false,
+    };
     if (it.source === "LLM") {
       e.llm = true;
+      if (it.unsureReason === "PROVIDER_ERROR") e.providerError = true;
       if (!it.unsureReason || !NOT_CALLED_REASONS.has(it.unsureReason)) e.llmCalled = true;
     }
     bySub.set(it.submissionId, e);
@@ -153,6 +208,7 @@ export function summariseFindings(items) {
   return {
     submissionsWithFindings: bySub.size,
     reachedModel: [...bySub.values()].filter((e) => e.llmCalled).length,
+    providerError: [...bySub.values()].filter((e) => e.providerError).length,
     llmFindingsByUnsureReason: unsure,
     models: [...new Set(items.filter((i) => i.source === "LLM" && i.model).map((i) => i.model))],
   };
@@ -165,7 +221,9 @@ export function createHttp({
   deadline,
   fetchImpl = globalThis.fetch,
   onRetry = () => {},
+  onServerError = () => {},
   sleepFn = sleep,
+  signal,
 }) {
   const state = { serverOffsetMs: null };
   /**
@@ -175,9 +233,25 @@ export function createHttp({
   async function request(
     method,
     path,
-    { token, body, headers = {}, retry = true, maxAttempts = 12 } = {},
+    {
+      token,
+      body,
+      headers = {},
+      retry = true,
+      maxAttempts = 12,
+      phase = "other",
+      deadline: until = deadline,
+    } = {},
   ) {
+    // Every wait is clamped to the time left, and nothing new starts after `until` or an interrupt.
+    const nap = (ms) => sleepFn(Math.min(ms, Math.max(0, until - Date.now())));
     for (let attempt = 0; ; attempt++) {
+      if (Date.now() >= until || signal?.aborted)
+        return {
+          status: "network",
+          error: signal?.aborted ? "interrupted" : "deadline reached",
+          attempts: attempt,
+        };
       let res;
       try {
         res = await fetchImpl(baseUrl + path, {
@@ -188,25 +262,29 @@ export function createHttp({
             ...headers,
           },
           body: body !== undefined ? JSON.stringify(body) : undefined,
-          signal: AbortSignal.timeout(Math.max(1000, Math.min(30_000, deadline - Date.now()))),
+          signal: AbortSignal.any([
+            AbortSignal.timeout(Math.max(1000, Math.min(30_000, until - Date.now()))),
+            ...(signal ? [signal] : []),
+          ]),
         });
       } catch (err) {
-        const retriable = retry && attempt + 1 < maxAttempts && Date.now() < deadline;
+        const retriable = retry && attempt + 1 < maxAttempts && Date.now() < until;
         if (!retriable)
           return { status: "network", error: String(err?.message ?? err), attempts: attempt + 1 };
         onRetry("network");
-        await sleepFn(backoffDelayMs(attempt, null));
+        await nap(backoffDelayMs(attempt, null));
         continue;
       }
       const dateHeader = res.headers.get("date");
       if (dateHeader && state.serverOffsetMs === null)
         state.serverOffsetMs = Date.parse(dateHeader) - Date.now();
+      if (res.status >= 500) onServerError(res.status, phase);
       const transient =
         res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504;
-      if (transient && retry && attempt + 1 < maxAttempts && Date.now() < deadline) {
+      if (transient && retry && attempt + 1 < maxAttempts && Date.now() < until) {
         await res.arrayBuffer().catch(() => {});
         onRetry(res.status);
-        await sleepFn(backoffDelayMs(attempt, res.headers.get("retry-after")));
+        await nap(backoffDelayMs(attempt, res.headers.get("retry-after")));
         continue;
       }
       const text = await res.text().catch(() => "");
@@ -245,11 +323,21 @@ const round = (n, d = 1) => (n === null || n === undefined ? null : Number(n.toF
 
 export async function run(
   config,
-  { log = (m) => process.stderr.write(`${m}\n`), fetchImpl, sleepFn } = {},
+  { log = (m) => process.stderr.write(`${m}\n`), fetchImpl, sleepFn, signal } = {},
 ) {
   const startedAt = new Date();
   const deadline = Date.now() + config.timeoutSeconds * 1000;
+  const reportDeadline = deadline + REPORT_GRACE_MS; // only final report reads may run past `deadline`
+  const stop = () => Date.now() >= deadline || signal?.aborted === true;
+  const aborted = new Promise((resolve) => {
+    if (signal?.aborted) resolve();
+    else signal?.addEventListener("abort", resolve, { once: true });
+  });
+  /** Idle wait that never outlives the deadline and wakes up on an interrupt. */
+  const idle = (ms) => Promise.race([sleep(Math.min(ms, deadline - Date.now())), aborted]);
   const retries = {};
+  const serverErrors = { total: 0, by_status: {}, by_phase: {} };
+  const pollErrors = { total: 0, by_status: {} };
   const errors = [];
   const warnings = [];
   const http = createHttp({
@@ -257,10 +345,22 @@ export async function run(
     deadline,
     fetchImpl,
     sleepFn,
+    signal,
     onRetry: (s) => bump(retries, String(s)),
+    onServerError: (status, phase) => {
+      serverErrors.total += 1;
+      bump(serverErrors.by_status, String(status));
+      bump(serverErrors.by_phase, phase);
+    },
   });
   const source = resolveSource(config.source);
-  const noDup = { duplicate_submissions: 0, students: [], acknowledged_but_not_listed: 0 };
+  const noDup = {
+    duplicate_submissions: 0,
+    students: [],
+    acknowledged_but_not_listed: 0,
+    unverified_students: 0,
+    check_complete: false, // stays false until the post-run duplicate check really ran
+  };
   let loggedIn = [];
   let accepted = [];
   let finals = [];
@@ -277,6 +377,7 @@ export async function run(
   if (config.taEmail && config.taPassword) {
     const r = await http.request("POST", "/api/v1/auth/login", {
       body: { email: config.taEmail, password: config.taPassword },
+      phase: "login",
     });
     if (r.status === 200 && r.body?.accessToken) {
       taToken = r.body.accessToken;
@@ -304,6 +405,7 @@ export async function run(
   await mapLimit(students, config.loginConcurrency, async (s) => {
     const r = await http.request("POST", "/api/v1/auth/login", {
       body: { email: s.email, password: config.studentPassword },
+      phase: "login",
     });
     if (r.status === 200 && r.body?.accessToken) s.token = r.body.accessToken;
     else s.failure = `login:${r.status}`;
@@ -323,6 +425,7 @@ export async function run(
       const serverNow = Date.now() + (http.state.serverOffsetMs ?? 0);
       const r = await http.request("POST", "/api/v1/labs", {
         token: taToken,
+        phase: "lab",
         body: {
           classId: cls.id,
           title: `PA5 load test ${startedAt.toISOString()}`,
@@ -360,7 +463,7 @@ export async function run(
     return finish();
   }
   if (!lab && taToken) {
-    const r = await http.request("GET", labPath(labId), { token: taToken });
+    const r = await http.request("GET", labPath(labId), { token: taToken, phase: "lab" });
     if (r.status === 200) lab = r.body?.lab ?? null;
   }
   const hasConstraints = (lab?.constraints?.length ?? 0) > 0;
@@ -372,7 +475,10 @@ export async function run(
 
   // Snapshot what each student already has in this lab so only this run's submissions count.
   await mapLimit(loggedIn, 16, async (s) => {
-    const r = await http.request("GET", `${labPath(labId)}/submissions`, { token: s.token });
+    const r = await http.request("GET", `${labPath(labId)}/submissions`, {
+      token: s.token,
+      phase: "snapshot",
+    });
     s.preexistingIds = new Set(
       r.status === 200 ? (r.body?.submissions ?? []).map((x) => x.submissionId) : [],
     );
@@ -388,6 +494,7 @@ export async function run(
       s.firstSendAt = Date.now();
       const r = await http.request("POST", `${labPath(labId)}/submissions`, {
         token: s.token,
+        phase: "submit",
         headers: { "idempotency-key": key },
         body: { sourceCode: `${source}// student ${s.index}\n`, language: "cpp17" },
       });
@@ -411,14 +518,16 @@ export async function run(
   accepted = loggedIn.filter((s) => s.ackIds.length > 0);
   log(`Accepted ${accepted.length}/${loggedIn.length} in ${burstEnd - burstStart} ms`);
 
-  // 5. Poll each accepted submission until a final judge verdict.
+  // 5. Poll each accepted submission until a final judge verdict. A failed poll is transient: keep polling
+  // with backoff until the deadline (it is counted in `poll_errors`, never ends the wait).
   await Promise.all(
     accepted.map(async (s) => {
       const id = s.ackIds[0];
-      while (Date.now() < deadline) {
+      let consecutiveErrors = 0;
+      while (!stop()) {
         const r = await http.request("GET", `/api/v1/submissions/${id}`, {
           token: s.token,
-          retry: true,
+          phase: "poll",
         });
         if (r.status === 200 && r.body && !TERMINAL_FREE.has(r.body.status)) {
           s.resultAt = Date.now();
@@ -427,37 +536,54 @@ export async function run(
           s.receivedAtServer = r.body.receivedAt ?? s.receivedAtServer;
           return;
         }
-        if (r.status !== 200 && r.status !== "network") {
-          s.pollFailure = String(r.status);
-          return;
+        if (r.status === 200) {
+          consecutiveErrors = 0;
+        } else {
+          consecutiveErrors += 1;
+          pollErrors.total += 1;
+          bump(pollErrors.by_status, String(r.status));
         }
-        await sleep(config.pollIntervalMs * (0.8 + Math.random() * 0.4));
+        await idle(
+          consecutiveErrors > 0
+            ? backoffDelayMs(consecutiveErrors - 1, r.headers?.get("retry-after"))
+            : config.pollIntervalMs * (0.8 + Math.random() * 0.4),
+        );
       }
     }),
   );
   finals = accepted.filter((s) => s.resultAt);
   log(`Final judge result for ${finals.length}/${accepted.length}`);
 
-  // 6. Duplicate check from the server's own list.
-  await mapLimit(loggedIn, 16, async (s) => {
-    const r = await http.request("GET", `${labPath(labId)}/submissions`, { token: s.token });
-    s.listedIds = r.status === 200 ? (r.body?.submissions ?? []).map((x) => x.submissionId) : null;
-    if (s.listedIds === null)
-      warnings.push(
-        `post-run list for ${s.email} returned ${r.status}; duplicate check incomplete`,
-      );
-  });
-  dup = detectDuplicates(
-    loggedIn.map((s) => ({
-      email: s.email,
-      ackIds: s.ackIds,
-      preexistingIds: s.preexistingIds,
-      listedIds: s.listedIds ?? s.ackIds,
-    })),
-  );
+  // 6. Duplicate check from the server's own list (may use the report grace time after the deadline).
+  // An interrupt skips it: the run is already failed and the partial report must go out at once.
+  if (!signal?.aborted) {
+    await mapLimit(loggedIn, 16, async (s) => {
+      const r = await http.request("GET", `${labPath(labId)}/submissions`, {
+        token: s.token,
+        phase: "duplicate_check",
+        deadline: reportDeadline,
+      });
+      s.listedIds =
+        r.status === 200 ? (r.body?.submissions ?? []).map((x) => x.submissionId) : null;
+      if (s.listedIds === null)
+        warnings.push(
+          `post-run list for ${s.email} returned ${r.status}; duplicate check incomplete`,
+        );
+    });
+    dup = detectDuplicates(
+      loggedIn.map((s) => ({
+        email: s.email,
+        ackIds: s.ackIds,
+        preexistingIds: s.preexistingIds,
+        listedIds: s.listedIds ?? null,
+      })),
+    );
+  }
 
   // 7. Checker / model phase (TA review queue + lab spend).
-  if (!hasConstraints) {
+  if (signal?.aborted) {
+    model = { available: false, reason: "interrupted" };
+  } else if (!hasConstraints) {
     model = {
       available: false,
       reason: lab ? "lab has no constraints" : "lab not readable without TA credentials",
@@ -467,12 +593,16 @@ export async function run(
     let best = {
       submissionsWithFindings: 0,
       reachedModel: 0,
+      providerError: 0,
       llmFindingsByUnsureReason: {},
       models: [],
     };
     let lastGrowth = Date.now();
-    while (Date.now() < deadline) {
-      const r = await http.request("GET", `${labPath(labId)}/review-queue`, { token: taToken });
+    while (!stop()) {
+      const r = await http.request("GET", `${labPath(labId)}/review-queue`, {
+        token: taToken,
+        phase: "checker",
+      });
       if (r.status === 200) {
         const sum = summariseFindings(r.body?.items ?? []);
         if (sum.submissionsWithFindings > best.submissionsWithFindings) {
@@ -490,9 +620,13 @@ export async function run(
         );
         break;
       }
-      await sleep(config.checkerPollMs);
+      await idle(config.checkerPollMs);
     }
-    const after = await http.request("GET", labPath(labId), { token: taToken });
+    const after = await http.request("GET", labPath(labId), {
+      token: taToken,
+      phase: "checker",
+      deadline: reportDeadline,
+    });
     const spentAfter = after.status === 200 ? (after.body?.lab?.spentCostUsd ?? null) : null;
     const cost =
       spentBefore !== null && spentAfter !== null
@@ -503,6 +637,7 @@ export async function run(
       accepted_students_ac: expected,
       submissions_with_findings: best.submissionsWithFindings,
       submissions_reached_model: best.reachedModel,
+      submissions_provider_error: best.providerError,
       llm_findings_by_unsure_reason: best.llmFindingsByUnsureReason,
       models: best.models,
       cost_usd: cost,
@@ -526,7 +661,7 @@ export async function run(
     const t0 = loggedIn.length ? Math.min(...loggedIn.map((s) => s.firstSendAt)) : null;
     const failed = {};
     for (const s of students) if (s.failure) bump(failed, s.failure);
-    for (const s of accepted) if (s.pollFailure) bump(failed, `poll:${s.pollFailure}`);
+    for (const s of accepted) if (!s.resultAt) bump(failed, "no_final_result_by_deadline");
     const failedTotal = Object.values(failed).reduce((a, b) => a + b, 0);
     const verdicts = {};
     for (const s of finals) bump(verdicts, s.verdict);
@@ -534,17 +669,26 @@ export async function run(
     const serverMs = finalised
       .filter((s) => s.judgedAtServer && s.receivedAtServer)
       .map((s) => Date.parse(s.judgedAtServer) - Date.parse(s.receivedAtServer));
-    const has5xx = Object.keys(failed).some((k) => /^(login:|poll:)?5\d\d/.test(k));
     const duplicates = dup;
+    const interrupted = signal?.aborted === true;
     const timedOut = Date.now() >= deadline;
     if (timedOut) errors.push(`timeout after ${config.timeoutSeconds}s`);
     const reached = finalised.length;
-    const pass =
-      errors.length === 0 &&
-      reached === config.studentCount &&
-      duplicates.duplicate_submissions === 0 &&
-      duplicates.acknowledged_but_not_listed === 0 &&
-      !has5xx;
+    const spreadMs = sendSpreadMs(loggedIn.map((s) => s.firstSendAt));
+    const failReasons = computeFailReasons({
+      errors,
+      interrupted,
+      requested: config.studentCount,
+      reached,
+      duplicates,
+      serverErrors,
+      spreadMs,
+    });
+    const pass = failReasons.length === 0;
+    if (model.available && model.submissions_provider_error > 0)
+      warnings.push(
+        `${model.submissions_provider_error} submission(s) had a PROVIDER_ERROR finding (checker crash, model not reached)`,
+      );
     const ackWindow = accepted.length
       ? Math.max(...accepted.map((s) => s.ackAt)) - (t0 ?? 0)
       : null;
@@ -554,6 +698,8 @@ export async function run(
       );
     const report = {
       pass,
+      interrupted,
+      fail_reasons: failReasons,
       run: {
         base_url: config.baseUrl,
         lab_id: labId || null,
@@ -574,6 +720,9 @@ export async function run(
       idempotent_replays: accepted.filter((s) => s.idempotentReplay).length,
       retries_by_status: retries,
       failed: { total: failedTotal, by_status: failed },
+      server_errors: serverErrors,
+      poll_errors: pollErrors,
+      send_spread_ms: spreadMs,
       duplicates,
       reached_final_result: reached,
       verdicts,
@@ -622,9 +771,13 @@ export function renderTable(r) {
     ],
     ["Model cost (USD)", r.model.available ? s(r.model.cost_usd) : "n/a"],
     ["Retries by status", JSON.stringify(r.retries_by_status)],
+    ["5xx seen", `${r.server_errors.total} ${JSON.stringify(r.server_errors.by_status)}`],
+    ["Transient poll errors", r.poll_errors.total],
+    ["Send spread (ms)", s(r.send_spread_ms)],
   ];
   const w = Math.max(...rows.map((x) => x[0].length));
   const out = rows.map(([k, v]) => `${k.padEnd(w)}  ${v}`);
+  for (const e of r.fail_reasons ?? []) out.push(`FAIL: ${e}`);
   for (const e of r.errors) out.push(`ERROR: ${e}`);
   for (const x of r.warnings) out.push(`WARN: ${x}`);
   return out.join("\n");
@@ -638,17 +791,36 @@ async function main() {
     process.stderr.write(`Config error: ${err.message}\n`);
     process.exit(2);
   }
+  // SIGTERM (docker stop) / SIGINT: stop issuing work, print the partial report, exit 128+signal.
+  const controller = new AbortController();
+  let exitCode = null;
+  for (const [name, code] of [
+    ["SIGTERM", 143],
+    ["SIGINT", 130],
+  ]) {
+    process.on(name, () => {
+      if (exitCode !== null) process.exit(exitCode); // second signal: leave at once
+      exitCode = code;
+      process.stderr.write(`${name} received: printing the partial report\n`);
+      controller.abort();
+    });
+  }
   let report;
   try {
-    report = await run(config);
+    report = await run(config, { signal: controller.signal });
   } catch (err) {
-    report = { pass: false, errors: [`unexpected: ${err?.stack ?? err}`], warnings: [] };
+    report = {
+      pass: false,
+      interrupted: controller.signal.aborted,
+      errors: [`unexpected: ${err?.stack ?? err}`],
+      warnings: [],
+    };
   }
   const json = JSON.stringify(report, null, 2);
   process.stdout.write(`${json}\n`);
   if (report.submit_to_result) process.stderr.write(`\n${renderTable(report)}\n`);
   if (config.reportFile) writeFileSync(config.reportFile, `${json}\n`);
-  process.exit(report.pass ? 0 : 1);
+  process.exit(exitCode ?? (report.pass ? 0 : 1));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

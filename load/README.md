@@ -16,8 +16,19 @@ docker run --rm \
   leetkob-load
 ```
 
-Exit code 0 only if 80/80 reached a final judge result, no submission was created twice, and no 5xx was
-returned. The JSON report goes to stdout; progress and a table go to stderr. Add `-e REPORT_FILE=/tmp/r.json`
+Exit code 0 only if all of these hold (each failing one is listed in `fail_reasons`):
+
+- 80/80 reached a final judge result;
+- no submission was created twice, and the post-run duplicate check completed for every student (an unreadable
+  list fails the run);
+- no 5xx was seen at any time, first try or retry, any endpoint (a 429 retried into one submission is fine);
+- all first sends left within 10 s (`send_spread_ms <= 10000`);
+- the run was not interrupted and did not time out.
+
+On `SIGTERM`/`SIGINT` (`docker stop`, Ctrl-C) the script stops issuing work, prints the partial report (same JSON
+shape, `"interrupted": true`, `pass: false`) and exits 143/130. Every retry/backoff sleep is clamped to the time
+left, so the run ends by `TIMEOUT_SECONDS` plus at most 45 s for the final report reads (duplicate check, lab
+spend), 825 s in total with the default, under the graders' 15 minutes. The JSON report goes to stdout; progress and a table go to stderr. Add `-e REPORT_FILE=/tmp/r.json`
 to also write the report inside the container.
 
 ## Inputs (env vars, or `--kebab-case=value` flags)
@@ -34,7 +45,7 @@ to also write the report inside the container.
 | `SOURCE`                 | A+B C++ program                 | file path or inline C++ source                                               |
 | `LAB_WINDOW_SECONDS`     | 240                             | deadline of the created lab, counted from creation                           |
 | `LAB_MAX_COST_USD`       | 1                               | spend cap of the created lab                                                 |
-| `TIMEOUT_SECONDS`        | 840                             | hard stop (graders stop at 15 min)                                           |
+| `TIMEOUT_SECONDS`        | 780                             | no new work after this; final reads get +45 s (graders stop at 15 min)       |
 | `LOGIN_CONCURRENCY`      | 8                               | parallel logins                                                              |
 | `POLL_INTERVAL_MS`       | 1500                            | submission status polling                                                    |
 | `CHECKER_IDLE_SECONDS`   | 120                             | stop waiting for findings after this long with no new one                    |
@@ -49,15 +60,24 @@ accepted submissions are sent to the model.
 - 429/502/503/504 and network errors are retried with the same `Idempotency-Key` (honouring `Retry-After`),
   so a retry ends in one submission. `retries_by_status` counts them. Any other refusal (for example 409) is
   final and appears under `failed.by_status`: that submission is lost.
+- `server_errors`: every 5xx response seen (`total`, `by_status`, `by_phase`: login, lab, snapshot, submit, poll,
+  duplicate_check, checker), including ones a retry later recovered from. Any value above 0 fails the run.
+- `poll_errors`: non-200 answers while polling for a result. They are transient: polling continues with backoff
+  until the deadline.
+- `send_spread_ms`: latest minus earliest first send over all students; above 10000 fails the run.
+  A submission with no final result at the deadline (or interrupt) is counted under
+  `failed.by_status.no_final_result_by_deadline`.
 - `duplicates`: students with more than one new submission in the lab, from each student's own
-  `GET /api/v1/labs/:id/submissions` (compared with a snapshot taken before the burst).
+  `GET /api/v1/labs/:id/submissions` (compared with a snapshot taken before the burst). `unverified_students` and
+  `check_complete` say whether every list could be read.
 - `submit_to_result`: p50/p95/max in ms. `client_observed` is first send attempt to the poll that first sees a
   final verdict (resolution is the poll interval); `server_side_received_to_judged` is `judgedAt - receivedAt`.
   Percentiles are nearest-rank.
 - `queue_drain_ms.judge`: first send to the last final judge result. `.checker`: first send to the last new
   finding seen in the review queue.
-- `model`: submissions with an LLM finding where the model was really called (not `MODEL_OFF` or
-  `COST_BUDGET_EXCEEDED`), and `cost_usd`.
+- `model`: submissions with an LLM finding where the model was really called (not `MODEL_OFF`,
+  `COST_BUDGET_EXCEEDED` or `PROVIDER_ERROR`), `submissions_provider_error` (checker crashed, model not reached),
+  and `cost_usd`.
 
 ## Known limits
 
