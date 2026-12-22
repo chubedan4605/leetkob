@@ -96,6 +96,17 @@ By hand: đối chiếu toàn bộ 6 bước Walkthrough và 13 mã PO FAQ (`FAQ
 
 ---
 
+## 2026-12-22 — PA#5 R2 Pha 1 (Quang Kan): `/api/v1/version`, Deploy/Rollback Scripts, JSON Logs + W3C Trace + Prometheus `/metrics`, Grafana/Loki/Tempo Stack & Container Load Test 80 SV (`PA5-T10`, `PA5-T11`, `PA5-T12`, `PA5-T14`)
+
+Tool: Antigravity (Gemini 4).
+Asked for: triển khai chuẩn TDD 4 task Pha 1 Core Dev của R2 trên nhánh `feat/pa5-r2-core`: endpoint `/api/v1/version` (& `/version`) + `scripts/deploy-pa5.sh` + `scripts/rollback.sh` (`PA5-T10`), structured JSON logs có lọc secret/PII + W3C `traceparent` xuyên Redis Queue + OTLP/HTTP trace exporter + Prometheus `/metrics` đủ 6 nhóm cho API & Judge (`PA5-T11`), overlay stack Grafana/Loki/Tempo/Prometheus giới hạn RAM kèm Dashboard 6 nhóm, SLO Alert Rule và script tạo tài khoản Viewer read-only (`PA5-T12`), cùng container `load/Dockerfile` + `load/run-load-test.mjs` bắn 80 tài khoản SV độc lập trong `<= 10s` (`PA5-T14`).
+Kept: không thêm bất kỳ dependency bên thứ ba nào (dùng `node:crypto` + `fetch` chuẩn Node 22 cho W3C `traceparent` / OTLP JSON / Prometheus 0.0.4 và `load/Dockerfile` trên `node:22-alpine`); đặt `Cache-Control: no-store` trên `/api/v1/version` & `/version` đọc từ `GIT_COMMIT`/`GIT_TAG`/`BUILD_TIME`; đo `leetkob_queue_oldest_job_age_seconds` trực tiếp từ phần tử đuôi `LINDEX -1` (`enqueuedAt`); cách ly `checker` chỉ nối `observability_net` tới `tempo:4318` (không đụng `core_net`/`postgres`); giữ `/metrics` hoàn toàn nội bộ (không mở qua Caddyfile); giữ nguyên 100% 9 chuẩn bảo mật sandbox của `apps/judge`; bổ sung bộ TDD tests cho version, telemetry API/Judge và mô phỏng 80 SV có retry 429 giữ nguyên `Idempotency-Key`.
+Changed: (1) phát hiện trong `scripts/deploy-pa5.sh` bản nháp gọi `pnpm --filter @leetkob/api db:seed` (dùng `tsx` devDependency) trong khi container `runner` của `apps/api/Dockerfile` không cài `pnpm` → đổi sang chạy thẳng `./node_modules/.bin/prisma db push --schema apps/api/prisma/schema.prisma --skip-generate` và `node apps/api/dist/seed.js`; (2) trong `VerdictResultConsumer` ban đầu callback `onAccepted` chỉ chạy cho `AC` nên các verdict `WA/TLE/MLE/RE/CE` bị bỏ sót khi ghi `leetkob_judge_verdicts_total` và `leetkob_submission_judge_e2e_seconds` → thêm tùy chọn `invokeOnAllVerdicts: true` để ghi đủ mọi verdict vào Prometheus mà vẫn giữ chặt quy tắc chỉ enqueue `checker:jobs` khi `AC` (FAQ-04); (3) đặt thư mục lưu `previous_commit` cho `rollback.sh` ở `$HOME/.leetkob-deploy` ngoài repo để không làm bẩn `git status` trên EC2.
+Rejected: cài bộ SDK `@opentelemetry/*` cồng kềnh vào `apps/api` và `apps/judge` (tăng hàng chục gói phụ thuộc ngoài Mức 2 `AGENTS.md`); hardcode commit hash trong source git; đưa `checker` vào `core_net` để kết nối observability; mở `/metrics` công khai qua Caddy hoặc truyền secret/prompt vào log/span.
+By hand: đối chiếu toàn bộ 6 nhóm metrics và 8 chỉ số output load test với `PA#5 rubric — Final build and operations.pdf`, chạy đủ cổng kiểm tra Prettier, ESLint, Typecheck, Build, toàn bộ test suite (`apps/api`, `apps/judge`, `apps/web`, `packages/contracts`, `load/`), kiểm tra cú pháp YAML (9 file) và `bash -n` (3 script).
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
 - **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.
