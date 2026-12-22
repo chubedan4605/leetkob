@@ -1,0 +1,9 @@
+# Real-model run on the published dev set — CI on main ecb8e0d, PROMPT_VERSION v1.2.0 (PASS)
+
+- Why this folder: the older `../2026-12-22-published-v1.2.0/` was produced at checker commit 3ffedb5, before later checker changes (006d7af, 21b27c8, a032361). This run is the CI eval gate on main after those changes, so the committed evidence matches the code on main.
+- Commit: ecb8e0d8d797e29910647d1aee7cb1c29db062ba (main, merge of PR #23). CI run: https://github.com/chubedan4605/leetkob/actions/runs/51063060190 (job "Eval gate (real model)", artifact `eval-gate-51063060190`), 2026-12-22.
+- Command (from .github/workflows, eval-gate job): `leetkob-check --dataset leetkob-eval --output out/published.jsonl --call-log out/published-calls.jsonl`, then `node leetkob-eval/eval.mjs --data leetkob-eval --predictions out/published.jsonl --json out/published-summary.json`. Files here: `predictions.jsonl` (= out/published.jsonl), `published-calls.jsonl`, `published-eval.txt`, `published-summary.json`.
+- Model: gemini-3.1-flash-lite. 51 model calls (39 ok, 4 timeout, 8 provider_error; first call 2026-12-22T12:58:05Z, last 13:03:40Z), total cost $0.0167 (published-calls.jsonl; 12 calls without a cost). The total is a lower bound: failed or timed-out calls are logged with cost_usd null and the provider may still bill them.
+- Result (published-eval.txt, published eval.mjs, **PASS**): 0 wrongful deductions, recall 97.3% (36/37), unsure 1.0% (1/102). The one miss is dynamic-array/s05 C2 (predicted unsure, evidence line mismatch). The v1.2.0 run at 3ffedb5 reached recall 100% (37/37); the difference is one pair going to unsure, within the 90% target.
+- audit-log-hygiene.mjs over published-calls.jsonl, predictions.jsonl and published-eval.txt: clean.
+- Prompt rules 7–8 (v1.2.0) were written after the v1.1.0 wrongful deductions on this same published set, so this PASS is dev-set evidence, not held-out evidence.
