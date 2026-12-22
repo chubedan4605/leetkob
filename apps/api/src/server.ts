@@ -1,5 +1,7 @@
+import { telemetry } from "./telemetry.js";
 import { PrismaClient } from "@prisma/client";
 import { Redis } from "ioredis";
+import { fastifyLoggerOptions } from "@leetkob/telemetry";
 import { buildApp } from "./app.js";
 import { PrismaAuthRepository } from "./modules/auth/auth.repository.js";
 import { createAcceptedToReviewConsumer } from "./modules/integration/accepted-to-review-pipeline.js";
@@ -10,6 +12,7 @@ import {
   createAcceptedToRedisCheckerConsumer,
   resolveCheckerQueueKeys,
 } from "./modules/integration/checker-redis-bridge.js";
+import { registerQueueAndSpendGauges } from "./modules/observability/queue-gauges.js";
 import { QueueBasedJudgeEnqueuer, RedisJudgeQueueTransport } from "./modules/queue/judge-queue.js";
 import { PrismaSubmissionsRepository } from "./modules/submissions/prisma-submissions.repository.js";
 
@@ -28,7 +31,7 @@ async function start(): Promise<void> {
   const queue = judgeTransport ? new QueueBasedJudgeEnqueuer(judgeTransport) : undefined;
 
   const app = await buildApp({
-    logger: true,
+    logger: fastifyLoggerOptions("leetkob-api"),
     authRepo,
     repo,
     queue,
@@ -54,6 +57,11 @@ async function start(): Promise<void> {
             checkerTransport,
             repo,
           });
+
+    registerQueueAndSpendGauges(redis, {
+      checkerJobs: checkerKeys.jobsKey,
+      checkerProcessing: "checker:processing",
+    });
 
     const checkerResultConsumer = new CheckerResultConsumer(checkerTransport, repo);
 
@@ -82,6 +90,7 @@ async function start(): Promise<void> {
   const shutdown = async () => {
     if (pollTimer) clearInterval(pollTimer);
     await app.close();
+    await telemetry.shutdown();
     if (redis) await redis.quit();
     if (prisma) await prisma.$disconnect();
     process.exit(0);
