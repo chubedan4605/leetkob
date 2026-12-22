@@ -7,6 +7,7 @@ import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { seedInMemoryDemoAccounts } from "./modules/auth/test-accounts.js";
 import { registerLabRoutes } from "./modules/labs/labs.routes.js";
 import { registerReviewRoutes } from "./modules/review/review.routes.js";
+import { registerVersionRoutes } from "./modules/version/version.routes.js";
 import {
   InMemorySubmissionsRepository,
   type SubmissionsRepository,
@@ -62,6 +63,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   };
 
+  registerVersionRoutes(app);
   registerAuthRoutes(app, { authRepo, clock, jwtSecret: options.jwtSecret });
   registerLabRoutes(app, { authRepo, repo, clock, jwtSecret: options.jwtSecret });
   registerReviewRoutes(app, { repo, clock, jwtSecret: options.jwtSecret });
