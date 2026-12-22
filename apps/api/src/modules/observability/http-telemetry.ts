@@ -8,7 +8,6 @@ import {
   instruments,
   setSpanAttributes,
   trace,
-  traceparentOf,
   type Span,
 } from "@leetkob/telemetry";
 
@@ -65,5 +64,3 @@ export function registerHttpTelemetry(app: FastifyInstance): void {
     done();
   });
 }
-
-export { traceparentOf };

@@ -19,9 +19,6 @@ function build() {
     findings: meter.createCounter("leetkob.findings", {
       description: "Stored checker findings by verdict (unsure share = unsure / total)",
     }),
-    modelCalls: meter.createCounter("leetkob.model.calls", {
-      description: "Model API attempts by outcome (ok, timeout, provider_error, invalid_schema)",
-    }),
   };
 }
 

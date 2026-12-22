@@ -66,6 +66,9 @@ const RULES: Array<[RegExp, string | ((...m: string[]) => string)]> = [
     /\b((?:x-goog-)?api[_-]?key|key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret)(\s*[=:]\s*)(?!\[REDACTED\])("[^"]*"|'[^']*'|[^\s&,;"']+)/gi,
     `$1$2${REDACTED}`,
   ],
+  // Student ids: 8 digits, intake 17-29 (same pattern as scripts/audit-log-hygiene.mjs). Names cannot be
+  // detected in free text; they are kept out by never logging prompts, code or profile fields.
+  [/\b(?:1[7-9]|2[0-9])\d{6}\b/g, REDACTED],
   // user:password@ inside URLs.
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, `$1${REDACTED}@`],
 ];

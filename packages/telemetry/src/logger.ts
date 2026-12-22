@@ -96,6 +96,16 @@ export function createLogger(opts: {
   return make(opts.base ?? {});
 }
 
+interface FastifyishRequest {
+  method?: string;
+  url?: string;
+  routeOptions?: { url?: string };
+  hostname?: string;
+  host?: string;
+  ip?: string;
+  socket?: { remoteAddress?: string };
+}
+
 /**
  * Options for Fastify's pino logger: same JSON shape (level label, ISO time, service, msg),
  * pino-level redact paths plus the shared redactor as a second layer, trace ids from the active span.
@@ -108,7 +118,27 @@ export function fastifyLoggerOptions(service: string, env: NodeJS.ProcessEnv = p
     timestamp: () => `,"time":"${new Date().toISOString()}"`,
     formatters: {
       level: (label: string) => ({ level: label }),
-      log: (obj: Record<string, unknown>) => redactValue(obj) as Record<string, unknown>,
+      // req/res are class instances that only their serializers can read: redacting them here would
+      // turn them into `{}`. The serializers below redact their own output instead.
+      log: (obj: Record<string, unknown>) => {
+        const { req, res, ...rest } = obj;
+        return {
+          ...(redactValue(rest) as Record<string, unknown>),
+          ...(req === undefined ? {} : { req }),
+          ...(res === undefined ? {} : { res }),
+        };
+      },
+    },
+    serializers: {
+      req: (req: FastifyishRequest) =>
+        redactValue({
+          method: req.method,
+          url: req.url,
+          route: req.routeOptions?.url,
+          hostname: req.hostname ?? req.host,
+          remoteAddress: req.ip ?? req.socket?.remoteAddress,
+        }) as Record<string, unknown>,
+      res: (res: { statusCode?: number }) => ({ statusCode: res.statusCode }),
     },
     mixin: () => traceFields(),
     hooks: {

@@ -147,7 +147,7 @@ export class JudgeQueueRunner {
     const queueWaitMs = parsed.enqueuedAt ? startedAt - Date.parse(parsed.enqueuedAt) : undefined;
 
     // judge.job continues the API request's trace; its traceparent travels back in the result.
-    const result = await withSpan(
+    await withSpan(
       "judge.job",
       {
         parentTraceparent: parsed.traceparent ?? null,
@@ -174,7 +174,6 @@ export class JudgeQueueRunner {
         return withTrace;
       },
     );
-    void result;
     this.completedSubmissionIds.add(parsed.submissionId);
     await this.queue.ackJob(raw);
     return true;

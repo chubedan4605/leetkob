@@ -48,6 +48,14 @@ describe("redaction", () => {
     expect(redactString(out)).toBe(out); // idempotent
   });
 
+  it("masks student-id-like tokens in free text and keeps other numbers", () => {
+    const out = redactString("boom 21127123 Nguyen Van A, 17012345, 2312345678, port 5432");
+    expect(out).not.toContain("21127123");
+    expect(out).not.toContain("17012345");
+    expect(out).toContain("2312345678");
+    expect(out).toContain("5432");
+  });
+
   it("masks sensitive keys deeply and serializes errors with a redacted message", () => {
     const out = JSON.stringify(
       redactValue({
