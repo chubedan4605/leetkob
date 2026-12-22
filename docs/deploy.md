@@ -9,21 +9,26 @@ The judge worker runs on the host as systemd `leetkob-judge` (`node apps/judge/d
 Push the ref (tag or commit) to GitHub, then from a laptop:
 
 ```bash
-scripts/deploy-remote.sh <git-ref>      # e.g. scripts/deploy-remote.sh pa5
+scripts/deploy-remote.sh <ref>      # e.g. scripts/deploy-remote.sh pa5
 ```
 
 Env overrides: `LEETKOB_SSH_KEY` (default `~/.ssh/leetkob-ec2.pem`), `LEETKOB_HOST` (default `13.239.27.168`).
-The ref must already contain `scripts/deploy.sh`. The same steps run directly on the server with `scripts/deploy.sh <git-ref>` from `/home/ubuntu/leetkob`.
+The commit must contain `scripts/deploy.sh`. The same steps run directly on the server with `scripts/deploy.sh <ref>` from `/home/ubuntu/leetkob`.
+
+**Ref resolution** (after `git fetch --tags --prune origin`; the same order in `deploy-remote.sh` and `deploy.sh`): a tag, else a commit sha (7-40 hex) known to the clone, else `origin/<name>`. Local branches are never used (the server's local `main` can be stale). Anything else is refused.
 
 `scripts/deploy.sh` does, in order:
 
-1. Refuses to run when the server tree has local changes.
-2. Saves the current commit to `.deploy/previous` and appends a line to `.deploy/history` (UTC time, old sha, new sha). `.deploy/` is git-ignored.
-3. `git fetch --tags`, `git checkout --detach <ref>`; sets `GIT_COMMIT`, `GIT_TAG`, `BUILT_AT`.
-4. Rebuilds the host judge (`pnpm install --frozen-lockfile`, build contracts and judge) and `sudo systemctl restart leetkob-judge`.
+1. Takes `flock -n .deploy/lock`; a second deploy while one runs exits 1 with a clear message.
+2. Refuses to run when the server tree has local changes.
+3. Fetches and resolves the ref, then `git checkout --detach <commit>`. Only after a successful checkout, and only when the commit differs from the current one, it saves the current commit to `.deploy/previous`. A failed checkout or a redeploy of the same commit keeps the old rollback target.
+4. Sets `GIT_COMMIT`, `GIT_TAG`, `BUILT_AT`; rebuilds the host judge (`pnpm install --frozen-lockfile`, build contracts and judge) and `sudo systemctl restart leetkob-judge`.
 5. `docker compose -p leetkob ... up -d --build api checker caddy`. Compose passes the three values as build args, so the API image reports them.
-6. Polls `/api/v1/version` for up to 90 s until its `commit` equals the deployed sha; otherwise exits 1 and tells you to roll back.
-7. Checks inside the `checker` container that `MODEL_OFF=0` and `GEMINI_API_KEY` is non-empty (prints only `set`/`empty`); otherwise exits 1. This guards the earlier incident where production ran with `MODEL_OFF=1` and an empty key.
+6. Health check for up to 90 s. A tree with `apps/api/src/modules/version/` must report its own sha at `/api/v1/version`. An older tree (before PA5, a rollback target) has no such endpoint, so the script says "fallback health check" and instead requires `GET /api/v1/labs` through caddy to answer 2xx-4xx (caddy returns 5xx while the API is down). On failure it exits 1 and tells you to roll back.
+7. Checks inside the `checker` container that `MODEL_OFF=0` and `GEMINI_API_KEY` is non-empty (prints only `set`/`empty`); otherwise exits 1. This runs for every tree, old ones included. It guards the incident where production ran with `MODEL_OFF=1` and an empty key.
+8. Appends one line to `.deploy/history` for each attempt (after the ref resolves): UTC time, `from -> to (ref)`, `ok` or `FAILED(exit N)`. `.deploy/` is git-ignored.
+
+The whole script sits in one function and every command that could read stdin has `</dev/null`, because `deploy-remote.sh` pipes it into `bash -s`. `scripts/tests/deploy.test.sh` runs it that way against stub `docker`/`pnpm`/`sudo`/`curl` and checks the exit codes (MODEL_OFF=1 or empty key exit 1; OK exits 0), ref resolution, `.deploy/previous`, the pre-PA5 fallback and the lock. It needs only `bash`, `git` and `flock`.
 
 Not rebuilt by the script: the sandbox images (`leetkob-sandbox`); rebuild them by hand when `apps/judge/sandbox-image` changes.
 
@@ -35,7 +40,7 @@ On the server (or `ssh ubuntu@host 'cd ~/leetkob && scripts/rollback.sh'`):
 scripts/rollback.sh        # = scripts/deploy.sh "$(cat .deploy/previous)"
 ```
 
-It redeploys the sha saved by the last deploy, with the same health and checker checks. Running it twice swaps between the two releases. Older releases: `cat .deploy/history`, then `scripts/deploy.sh <sha>`. Database migrations are not reverted by a rollback.
+It redeploys the sha saved by the last deploy that changed the commit, with the same checks. Rolling back to a pre-PA5 commit (no `/api/v1/version`) works: it uses the fallback health check above and still checks the checker model. Running it twice swaps between the two releases. Older releases: `cat .deploy/history`, then `scripts/deploy.sh <sha>`. Database migrations are not reverted by a rollback.
 
 ## Where configuration lives
 
