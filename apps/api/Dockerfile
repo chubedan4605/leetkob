@@ -20,6 +20,13 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
+ARG GIT_COMMIT=dev
+ARG GIT_TAG=dev
+ARG BUILD_TIME=unknown
+ENV GIT_COMMIT=${GIT_COMMIT}
+ENV GIT_TAG=${GIT_TAG}
+ENV BUILD_TIME=${BUILD_TIME}
+
 RUN apk add --no-cache openssl
 
 COPY --from=builder /app/node_modules ./node_modules
