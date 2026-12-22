@@ -1,6 +1,6 @@
 import { SeverityNumber, logs } from "@opentelemetry/api-logs";
 import { trace } from "@opentelemetry/api";
-import { redactString, redactValue } from "./redact.js";
+import { redactString, redactValue, serializeError } from "./redact.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogFields = Record<string, unknown>;
@@ -143,8 +143,26 @@ export function fastifyLoggerOptions(service: string, env: NodeJS.ProcessEnv = p
     mixin: () => traceFields(),
     hooks: {
       logMethod(this: unknown, args: unknown[], method: (...a: unknown[]) => void) {
-        const i = typeof args[0] === "string" ? 0 : 1;
-        if (typeof args[i] === "string") args[i] = redactString(args[i] as string);
+        // pino copies err.message into `msg` itself (also for `{ err }`), so an Error is redacted and
+        // given an explicit msg here, before pino sees it.
+        const first = args[0];
+        const nested = (first as { err?: unknown } | null)?.err;
+        if (first instanceof Error) {
+          args = [
+            { err: serializeError(first) },
+            redactString(typeof args[1] === "string" ? args[1] : first.message),
+            ...args.slice(2),
+          ];
+        } else if (nested instanceof Error && typeof first === "object") {
+          args = [
+            { ...(first as object), err: serializeError(nested) },
+            redactString(typeof args[1] === "string" ? args[1] : nested.message),
+            ...args.slice(2),
+          ];
+        } else {
+          const i = typeof first === "string" ? 0 : 1;
+          if (typeof args[i] === "string") args[i] = redactString(args[i] as string);
+        }
         method.apply(this, args);
       },
     },
