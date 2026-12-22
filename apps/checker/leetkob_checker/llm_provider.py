@@ -19,6 +19,8 @@ RULES:
 4. If the code satisfies the constraint, return 'pass'.
 5. When ambiguous, macro-obfuscated beyond certainty, or amortized-analysis uncertain, return 'unsure' (0 false positives is the highest priority).
 6. In the `constraint` field return only the constraint id exactly as listed (e.g. `C2`), never its text.
+7. Read each constraint literally and judge ONLY what it states. Do not invent unstated rules about how input is read or stored: a variable that reads or holds the input data (for example one value or one word read with `cin >>`) is that data's own storage, not an extra or second buffer, unless the constraint explicitly restricts how input is read or stored.
+8. Judge each listed constraint on its own text only. Using a facility that some other rule may forbid is not, by itself, a violation of this constraint.
 """
 
 
