@@ -10,18 +10,36 @@ import {
   Search,
   Sun,
 } from "lucide-react";
+import type { VersionResponse } from "@leetkob/contracts";
 import { CreateLabForm } from "./components/CreateLabForm.js";
 import { LoginView } from "./components/LoginView.js";
 import { StudentLabWorkspace } from "./components/StudentLabWorkspace.js";
 import { TaReviewQueuePanel } from "./components/TaReviewQueuePanel.js";
 import {
   fetchMeApi,
+  fetchVersionApi,
   getStoredToken,
   listLabsApi,
   setStoredToken,
   type AuthUser,
   type LabDto,
 } from "./lib/api.js";
+
+function ReleaseFooter({ version }: { version: VersionResponse | null }) {
+  const tag = version?.tag ?? "dev";
+  const shortCommit = version?.shortCommit ?? "local";
+  const fullCommit = version?.commit ?? "local";
+  return (
+    <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-[11px] text-[var(--text-muted)] sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>LeeTKOB C++17 Lab Grading Workbench</span>
+        <span className="font-mono-code tabular-nums" title={`Full commit: ${fullCommit}`}>
+          Release: {tag} · Commit: {shortCommit}
+        </span>
+      </div>
+    </footer>
+  );
+}
 
 type ActiveView = "problems" | "workspace" | "create";
 
@@ -43,6 +61,11 @@ export function App() {
   const [selectedLabId, setSelectedLabId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>("problems");
   const [searchQuery, setSearchQuery] = useState("");
+  const [version, setVersion] = useState<VersionResponse | null>(null);
+
+  useEffect(() => {
+    void fetchVersionApi().then((v) => setVersion(v));
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -112,7 +135,14 @@ export function App() {
   }
 
   if (!user) {
-    return <LoginView onSuccess={handleLoginSuccess} theme={theme} onToggleTheme={toggleTheme} />;
+    return (
+      <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <div className="flex-1">
+          <LoginView onSuccess={handleLoginSuccess} theme={theme} onToggleTheme={toggleTheme} />
+        </div>
+        <ReleaseFooter version={version} />
+      </div>
+    );
   }
 
   const isStaff = user.role === "TA" || user.role === "ADMIN";
@@ -127,7 +157,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Slim sticky OJ Forum Header (52px) */}
       <header className="sticky top-0 z-20 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="flex h-14 w-full items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
@@ -251,7 +281,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="w-full px-4 py-5 sm:px-6">
+      <main className="w-full flex-1 px-4 py-5 sm:px-6">
         {activeView === "create" && isStaff ? (
           <CreateLabForm
             classes={user.classes}
@@ -449,6 +479,7 @@ export function App() {
           </div>
         )}
       </main>
+      <ReleaseFooter version={version} />
     </div>
   );
 }

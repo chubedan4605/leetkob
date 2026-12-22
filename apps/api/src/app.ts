@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import { problemErrorHandler } from "./common/problem-error.js";
 import { InMemoryAuthRepository, type AuthRepository } from "./modules/auth/auth.repository.js";
+import { registerAppealRoutes } from "./modules/appeals/appeals.routes.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { seedInMemoryDemoAccounts } from "./modules/auth/test-accounts.js";
 import { registerLabRoutes } from "./modules/labs/labs.routes.js";
@@ -23,6 +24,8 @@ export interface BuildAppOptions {
   jwtSecret?: string;
   logger?: boolean;
   passSampleRng?: () => number;
+  ssePollIntervalMs?: number;
+  sseMaxDurationMs?: number;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -62,12 +65,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerAuthRoutes(app, { authRepo, clock, jwtSecret: options.jwtSecret });
   registerLabRoutes(app, { authRepo, repo, clock, jwtSecret: options.jwtSecret });
   registerReviewRoutes(app, { repo, clock, jwtSecret: options.jwtSecret });
+  registerAppealRoutes(app, { repo, clock, jwtSecret: options.jwtSecret });
   registerSubmissionRoutes(app, {
     repo,
     clock,
     queue,
     jwtSecret: options.jwtSecret,
     passSampleRng: options.passSampleRng,
+    ssePollIntervalMs: options.ssePollIntervalMs,
+    sseMaxDurationMs: options.sseMaxDurationMs,
   });
 
   return app;

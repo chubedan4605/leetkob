@@ -458,4 +458,159 @@ describe("PA#3 T10 — TA Review Queue Decisions, Unsure Evidence Rule & Publish
     expect(afterBody.publishedDeductions[0]?.constraintCode).toBe("C1");
     expect(afterBody.publishedDeductions[0]?.deduction).toBe(3);
   });
+
+  it("allows class TA to close lab early (POST /close), blocks Student/TA2 (403), and persists Grade + AuditLog transactionally on Publish (PA5-T02)", async () => {
+    const lab = await repo.createLab({
+      classId: DEMO_CLASSES.CLASS_A.id,
+      title: "sort-merge-close-early",
+      statementMd: "Implement merge sort.",
+      opensAt: new Date("2026-11-28T00:00:00.000Z"),
+      dueAt: new Date("2026-12-10T23:59:59.000Z"), // Future deadline relative to `now` (2026-12-01)
+      cpuTimeLimitSeconds: 1,
+      memoryLimitMb: 256,
+      testCases: [
+        { orderIndex: 0, input: "3\n3 1 2\n", expectedOutput: "1 2 3\n", isSample: false },
+      ],
+      constraints: [
+        {
+          code: "C1",
+          type: "FORBIDDEN_LIST",
+          description: "Do not call `std::sort`.",
+          deduction: 3,
+        },
+      ],
+    });
+
+    const sub = await repo.createCountedSubmission({
+      labId: lab.id,
+      studentId: DEMO_ACCOUNTS[3].id,
+      idempotencyKey: "44444444-4444-4444-8444-444444444444",
+      sourceCode: "int main() { std::sort(a, a+n); }\n",
+      codeSha256: "sha-close",
+      codeByteLength: 35,
+      receivedAt: new Date("2026-12-01T10:00:00.000Z"),
+    });
+    await repo.saveJudgeResultOnce({
+      submissionId: sub.id,
+      labId: lab.id,
+      overallVerdict: "AC",
+      testResults: [
+        {
+          testCaseId: lab.testCases![0]!.testCaseId,
+          orderIndex: 0,
+          verdict: "AC",
+          cpuTimeMs: 12,
+          memoryKb: 2048,
+        },
+      ],
+      completedAt: new Date("2026-12-01T10:00:05.000Z").toISOString(),
+    });
+    const [finding] = await repo.saveReviewQueueFindings([
+      {
+        labId: lab.id,
+        submissionId: sub.id,
+        studentId: sub.studentId,
+        constraintId: "C1",
+        source: "HARD_RULE",
+        verdict: "violation",
+        evidence: [{ line: 1, text: "int main() { std::sort(a, a+n); }" }],
+        reason: "Used std::sort",
+        model: "hard-rule",
+        promptVersion: "v1",
+        isSampledPass: false,
+        taDecision: "PENDING",
+      },
+    ]);
+
+    const app = await buildApp({ authRepo, repo, clock: () => now, jwtSecret: JWT_SECRET });
+    const ta1Token = await login(app, DEMO_ACCOUNTS[1].email, DEMO_ACCOUNTS[1].password);
+    const ta2Token = await login(app, DEMO_ACCOUNTS[2].email, DEMO_ACCOUNTS[2].password);
+    const studentToken = await login(app, DEMO_ACCOUNTS[3].email, DEMO_ACCOUNTS[3].password);
+
+    // Approve finding first
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/findings/${finding!.id}/decision`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+      payload: { decision: "APPROVED_VIOLATION" },
+    });
+
+    // Publish before dueAt fails with 409 DEADLINE_NOT_PASSED
+    const earlyPub = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(earlyPub.statusCode).toBe(409);
+    expect(ProblemDetailsSchema.parse(earlyPub.json()).code).toBe("DEADLINE_NOT_PASSED");
+
+    // Student & TA2 cannot close lab early -> 403
+    const studentClose = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/close`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(studentClose.statusCode).toBe(403);
+
+    const ta2Close = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/close`,
+      headers: { authorization: `Bearer ${ta2Token}` },
+    });
+    expect(ta2Close.statusCode).toBe(403);
+
+    // TA1 closes lab early -> dueAt becomes `now`, and Publish immediately succeeds
+    const ta1Close = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/close`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(ta1Close.statusCode).toBe(200);
+
+    // Advance 1 second so now > dueAt, or close sets dueAt <= now
+    const pubRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(pubRes.statusCode).toBe(200);
+    const pubJson = pubRes.json() as { gradedCount: number; idempotentReplay: boolean };
+    expect(pubJson.idempotentReplay).toBe(false);
+    expect(pubJson.gradedCount).toBe(1);
+
+    // Persisted Grade row and AuditLog exist
+    const grade = await repo.findGradeBySubmissionId(sub.id);
+    expect(grade).not.toBeNull();
+    expect(grade?.finalScore).toBe(7);
+
+    const logs = await repo.listAuditLogsForEntity("Lab", lab.id);
+    expect(logs.some((l) => l.action === "LAB_CLOSED_EARLY")).toBe(true);
+    expect(logs.some((l) => l.action === "LAB_PUBLISHED")).toBe(true);
+
+    // Replay publish is idempotent
+    const replay = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(replay.statusCode).toBe(200);
+    expect((replay.json() as { idempotentReplay: boolean }).idempotentReplay).toBe(true);
+
+    // Student sees per-test verdicts (without hidden input/output) + persisted grade
+    const subRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/submissions/${sub.id}`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(subRes.statusCode).toBe(200);
+    const subBody = subRes.json() as {
+      finalScore: number;
+      testResults: Array<Record<string, unknown>>;
+    };
+    expect(subBody.finalScore).toBe(7);
+    expect(subBody.testResults).toHaveLength(1);
+    expect(subBody.testResults[0]?.verdict).toBe("AC");
+    expect(subBody.testResults[0]).not.toHaveProperty("input");
+    expect(subBody.testResults[0]).not.toHaveProperty("expectedOutput");
+  });
 });
