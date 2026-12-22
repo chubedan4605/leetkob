@@ -1,3 +1,4 @@
+import { traceparentOf, withSpan } from "@leetkob/telemetry";
 import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -250,15 +251,28 @@ export function registerSubmissionRoutes(
       receivedAt,
     });
 
-    await deps.queue.enqueueSubmission({
-      jobId: crypto.randomUUID(),
-      submissionId: created.id,
-      labId: created.labId,
-      sourceCode: created.sourceCode,
-      cpuTimeLimitSeconds: lab.cpuTimeLimitSeconds,
-      memoryLimitMb: lab.memoryLimitMb,
-      testCases: lab.testCases ?? [],
-    });
+    const jobId = crypto.randomUUID();
+    await withSpan(
+      "judge.enqueue",
+      { attributes: { submissionId: created.id, labId: created.labId, jobId } },
+      () =>
+        deps.queue.enqueueSubmission({
+          jobId,
+          submissionId: created.id,
+          labId: created.labId,
+          sourceCode: created.sourceCode,
+          cpuTimeLimitSeconds: lab.cpuTimeLimitSeconds,
+          memoryLimitMb: lab.memoryLimitMb,
+          testCases: lab.testCases ?? [],
+          // Continues this request's trace in the judge; enqueuedAt feeds the queue-age gauge.
+          traceparent: traceparentOf(),
+          enqueuedAt: deps.clock().toISOString(),
+        }),
+    );
+    request.log.info(
+      { submissionId: created.id, labId: created.labId, jobId },
+      "submission accepted and queued for judging",
+    );
 
     const responsePayload: SubmissionResponse = {
       submissionId: created.id,

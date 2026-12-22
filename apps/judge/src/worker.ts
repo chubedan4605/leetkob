@@ -1,6 +1,8 @@
 import { pathToFileURL } from "node:url";
 import { Redis } from "ioredis";
 import type { JudgeJobPayload, JudgeResultPayload, JudgeTestCaseVerdict } from "@leetkob/contracts";
+import { initTelemetry, setSpanAttributes, withSpan } from "@leetkob/telemetry";
+import { judgeLogger } from "./logger.js";
 import { DockerSandboxExecutor } from "./docker-sandbox.js";
 import { assertZeroSecretsInJudgeEnv } from "./sandbox.js";
 import { JudgeQueueRunner, RedisWorkerQueueClient } from "./queue-runner.js";
@@ -27,7 +29,12 @@ export async function processJudgeJob(
   job: JudgeJobPayload,
   executor: SandboxExecutor,
 ): Promise<JudgeResultPayload> {
-  const compileRes = await executor.compile(job.sourceCode);
+  const ids = { submissionId: job.submissionId, labId: job.labId, jobId: job.jobId };
+  const compileRes = await withSpan("judge.compile", { attributes: ids }, async (span) => {
+    const r = await executor.compile(job.sourceCode);
+    setSpanAttributes(span, { "leetkob.compile_ok": r.ok });
+    return r;
+  });
   if (!compileRes.ok) {
     return {
       submissionId: job.submissionId,
@@ -43,12 +50,24 @@ export async function processJudgeJob(
   let overallVerdict: JudgeResultPayload["overallVerdict"] = "AC";
 
   for (const tc of job.testCases) {
-    const run = await executor.runTestCase({
-      stdin: tc.input,
-      expectedOutput: tc.expectedOutput,
-      cpuTimeLimitSeconds: job.cpuTimeLimitSeconds,
-      memoryLimitMb: job.memoryLimitMb,
-    });
+    const run = await withSpan(
+      "judge.test",
+      { attributes: { ...ids, "leetkob.test_order": tc.orderIndex } },
+      async (span) => {
+        const r = await executor.runTestCase({
+          stdin: tc.input,
+          expectedOutput: tc.expectedOutput,
+          cpuTimeLimitSeconds: job.cpuTimeLimitSeconds,
+          memoryLimitMb: job.memoryLimitMb,
+        });
+        setSpanAttributes(span, {
+          "leetkob.verdict": r.verdict,
+          "leetkob.cpu_time_ms": r.cpuTimeMs,
+          "leetkob.memory_kb": r.memoryKb,
+        });
+        return r;
+      },
+    );
 
     testResults.push({
       testCaseId: tc.testCaseId,
@@ -77,6 +96,7 @@ export async function startStandaloneJudgeWorker(
 ): Promise<void> {
   // MUST validate zero secrets BEFORE opening Redis connection (Chuẩn 9)
   assertZeroSecretsInJudgeEnv(process.env);
+  const telemetry = initTelemetry({ defaultServiceName: "leetkob-judge" });
   const redisUrl = process.env.JUDGE_REDIS_URL ?? "redis://localhost:6379";
   const redis = new Redis(redisUrl);
   const queueClient = new RedisWorkerQueueClient(redis);
@@ -85,13 +105,15 @@ export async function startStandaloneJudgeWorker(
   const shutdown = async () => {
     runner.stop();
     await redis.quit();
+    await telemetry.shutdown();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
 
-  console.log(
-    "[leetkob-judge] Standalone worker started (zero secrets verified). Listening on Redis queue...",
+  judgeLogger.info(
+    { telemetry: telemetry.enabled },
+    "standalone worker started (zero secrets verified), listening on Redis queue",
   );
   await runner.runLoop({ blockTimeoutSeconds: 2 });
 }

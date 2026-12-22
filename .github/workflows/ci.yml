@@ -72,7 +72,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build Shared Contracts
-        run: pnpm --filter @leetkob/contracts build
+        run: pnpm --filter @leetkob/contracts --filter @leetkob/telemetry build
       - name: Build Hardened C++17 Sandbox Docker Image (Non-Root UID 10001)
         run: docker build -f apps/judge/sandbox-image/Dockerfile -t leetkob-sandbox:latest .
       - name: Run Live 9+1 C++ Sandbox Attack Submissions Inside Docker

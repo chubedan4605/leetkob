@@ -41,6 +41,8 @@ class CheckerJob(BaseModel):
     constraints: list[JobConstraint] = Field(min_length=1)
     lab_spent_usd: float = Field(ge=0, alias="labSpentUsd")
     lab_max_cost_usd: float | None = Field(default=None, gt=0, alias="labMaxCostUsd")
+    enqueued_at: str | None = Field(default=None, alias="enqueuedAt")
+    traceparent: str | None = None
 
 
 class CheckerResultItem(BaseModel):
@@ -67,6 +69,11 @@ class CheckerResult(BaseModel):
     results: list[CheckerResultItem]
     checked_at: str = Field(alias="checkedAt")
     cost_usd: float = Field(ge=0, alias="costUsd")
+    latency_ms: int | None = Field(default=None, ge=0, alias="latencyMs")
+    input_tokens: int | None = Field(default=None, ge=0, alias="inputTokens")
+    output_tokens: int | None = Field(default=None, ge=0, alias="outputTokens")
+    model_calls: dict[str, int] | None = Field(default=None, alias="modelCalls")
+    traceparent: str | None = None
 
     def to_json(self) -> str:
         """Serialises with camelCase keys and without `unsureReason: null`."""
