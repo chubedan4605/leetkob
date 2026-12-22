@@ -91,3 +91,44 @@ def test_member_ban_flags_auto_object_from_std_string() -> None:
 def test_member_ban_spares_unqualified_own_member_call() -> None:
     code = "struct S {\n  int rbegin() { return 0; }\n  int f() { return rbegin(); }\n};\n"
     assert _check(REV, code).verdict == "pass"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        # (a) template user type, resolved by its base name
+        "template <class T> struct Buf { T* rbegin(); };\nint main() {\n  Buf<int> b;\n  b.rbegin();\n}\n",
+        # (b) element of an array / pointer of a user type
+        "struct S { int rbegin(); };\nint main() {\n  S a[2];\n  a[0].rbegin();\n  S* p = a;\n  p[1].rbegin();\n}\n",
+        # (c) reference and auto aliases of a user object
+        "struct S { int rbegin(); };\nint main() {\n  S s;\n  auto& r = s;\n  r.rbegin();\n  S& q = s;\n  q.rbegin();\n  const auto& c = s;\n  c.rbegin();\n}\n",
+        # (d) same name declared in another function with another type
+        "#include <string>\nstruct S { int rbegin(); };\nvoid f() {\n  std::string x;\n}\nint main() {\n  S x;\n  x.rbegin();\n}\n",
+    ],
+)
+def test_member_ban_spares_user_type_object_in_every_resolvable_shape(code: str) -> None:
+    assert _check(REV, code).verdict == "pass"
+
+
+def test_member_ban_uses_the_declaration_visible_at_the_use() -> None:
+    code = "#include <string>\nstruct S { int rbegin(); };\nvoid f() {\n  std::string x;\n  x.rbegin();\n}\nint main() {\n  S x;\n  x.rbegin();\n}\n"
+    res = _check(REV, code)
+    assert res.verdict == "violation" and [e.line for e in res.evidence] == [5]
+
+
+def test_member_ban_unresolvable_object_with_user_member_goes_to_the_ta() -> None:
+    code = "struct In { int rbegin(); };\nstruct S { In inner; };\nint main() {\n  S s;\n  s.inner.rbegin();\n}\n"
+    res = _check(REV, code)
+    assert res.verdict == "unsure" and res.source == "HARD_RULE" and res.unsure_reason is not None
+    assert [e.line for e in res.evidence] == [5]
+
+
+def test_member_ban_unresolvable_object_is_a_violation_when_no_user_type_declares_it() -> None:
+    code = "struct S { int n; };\nint main() {\n  S s;\n  s.inner.rbegin();\n}\n"
+    assert _check(REV, code).verdict == "violation"
+
+
+def test_member_ban_unambiguous_use_beats_unsure() -> None:
+    code = "#include <string>\nstruct In { int rbegin(); };\nstruct S { In inner; };\nint main() {\n  S s;\n  s.inner.rbegin();\n  std::string w;\n  w.rbegin();\n}\n"
+    res = _check(REV, code)
+    assert res.verdict == "violation" and [e.line for e in res.evidence] == [8]
