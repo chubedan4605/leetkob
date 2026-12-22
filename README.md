@@ -23,10 +23,14 @@ leetkob/
 ├── scripts/
 │   ├── eval.mjs          # Bộ chấm Eval Gate (0 trừ oan, Recall >= 90%, Unsure <= 20%)
 │   ├── check-dev-set.sh  # Kiểm tra mọi .cpp biên dịch & qua test, labels.jsonl khớp cặp
-│   └── compare-runs.mjs  # So sánh nhiều lần chạy lặp trên cùng commit
+│   ├── compare-runs.mjs  # So sánh nhiều lần chạy lặp trên cùng commit
+│   ├── deploy.sh         # Deploy một git ref trên server (kèm health check + rollback)
+│   ├── deploy-remote.sh  # Deploy từ laptop qua SSH (một lệnh)
+│   └── rollback.sh       # Quay về bản trước (.deploy/previous)
 ├── infra/
 │   ├── docker-compose.yml
 │   └── caddy/Caddyfile
+├── docs/deploy.md        # Triển khai, cấu hình từng môi trường, rollback
 ├── PA3.md                # Hồ sơ bàn giao PA#3
 ├── PA4.md                # Hồ sơ bàn giao PA#4 (CI Eval Gate, Repeated Runs, Where we stop it, Model Host)
 ├── AGENTS.md             # Quy tắc 3 mức quyền trợ lý AI & ranh giới bảo mật
