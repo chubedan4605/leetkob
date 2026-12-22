@@ -99,14 +99,48 @@ export class InMemoryWorkerQueueClient implements WorkerQueueClient {
   }
 }
 
+export const MAX_JUDGE_CONCURRENCY = 16;
+
+/**
+ * Resolves `JUDGE_CONCURRENCY` safely for parallel sandbox slots (PA5-T15).
+ * Defaults to 1 when unset or invalid; clamped to [1..MAX_JUDGE_CONCURRENCY].
+ */
+export function resolveJudgeConcurrency(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.JUDGE_CONCURRENCY?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return 1;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(MAX_JUDGE_CONCURRENCY, parsed);
+}
+
+export type SandboxExecutorProvider = SandboxExecutor | (() => SandboxExecutor);
+
+export interface JudgeRunLoopOptions {
+  blockTimeoutSeconds?: number;
+  concurrency?: number;
+  /** Creates a dedicated blocking Redis queue client for slots > 0 (e.g., via `redis.duplicate()`). */
+  createSlotQueue?: (slotIndex: number) => WorkerQueueClient;
+}
+
 export class JudgeQueueRunner {
   private running = false;
+  private readonly inFlightSubmissionIds = new Set<string>();
+  private readonly defaultExecutor: SandboxExecutor | null;
 
   constructor(
     private readonly queue: WorkerQueueClient,
-    private readonly executor: SandboxExecutor,
+    private readonly executorOrFactory: SandboxExecutorProvider,
     private readonly completedSubmissionIds: Set<string> = new Set(),
-  ) {}
+  ) {
+    this.defaultExecutor = typeof executorOrFactory === "function" ? null : executorOrFactory;
+  }
+
+  private createSlotExecutor(): SandboxExecutor {
+    if (typeof this.executorOrFactory === "function") {
+      return this.executorOrFactory();
+    }
+    return this.defaultExecutor!;
+  }
 
   /**
    * Reclaims any jobs left in `processing` from a prior crashed worker instance (PA#3 T06).
@@ -118,8 +152,12 @@ export class JudgeQueueRunner {
   /**
    * Claims and processes exactly one job from the queue. Returns true if a job was handled.
    */
-  async processOne(blockTimeoutSeconds = 0): Promise<boolean> {
-    const raw = await this.queue.claimNextJob(blockTimeoutSeconds);
+  async processOne(
+    blockTimeoutSeconds = 0,
+    slotQueue: WorkerQueueClient = this.queue,
+    slotExecutor: SandboxExecutor = this.createSlotExecutor(),
+  ): Promise<boolean> {
+    const raw = await slotQueue.claimNextJob(blockTimeoutSeconds);
     if (!raw) return false;
 
     let parsed;
@@ -127,64 +165,91 @@ export class JudgeQueueRunner {
       parsed = JudgeJobPayloadSchema.parse(JSON.parse(raw));
     } catch (err) {
       judgeLogger.warn({ err }, "invalid judge job moved to dead-letter queue");
-      await this.queue.pushDeadLetter(
+      await slotQueue.pushDeadLetter(
         raw,
         err instanceof Error ? err.message : "Invalid JudgeJobPayload JSON",
       );
-      await this.queue.ackJob(raw);
+      await slotQueue.ackJob(raw);
       return true;
     }
 
-    // Worker-level dedup guard: skip re-executing already completed submissionId in this worker
-    if (this.completedSubmissionIds.has(parsed.submissionId)) {
-      await this.queue.ackJob(raw);
+    // Worker-level dedup guard across all concurrent slots:
+    // skip re-executing if already completed OR currently in-flight on a sibling slot.
+    if (
+      this.completedSubmissionIds.has(parsed.submissionId) ||
+      this.inFlightSubmissionIds.has(parsed.submissionId)
+    ) {
+      await slotQueue.ackJob(raw);
       return true;
     }
 
+    this.inFlightSubmissionIds.add(parsed.submissionId);
     const ids = { submissionId: parsed.submissionId, labId: parsed.labId, jobId: parsed.jobId };
     const log = judgeLogger.child(ids);
     const startedAt = Date.now();
     const queueWaitMs = parsed.enqueuedAt ? startedAt - Date.parse(parsed.enqueuedAt) : undefined;
 
-    // judge.job continues the API request's trace; its traceparent travels back in the result.
-    await withSpan(
-      "judge.job",
-      {
-        parentTraceparent: parsed.traceparent ?? null,
-        attributes: {
-          ...ids,
-          ...(queueWaitMs !== undefined ? { "leetkob.queue_wait_ms": queueWaitMs } : {}),
+    try {
+      // judge.job continues the API request's trace; its traceparent travels back in the result.
+      await withSpan(
+        "judge.job",
+        {
+          parentTraceparent: parsed.traceparent ?? null,
+          attributes: {
+            ...ids,
+            ...(queueWaitMs !== undefined ? { "leetkob.queue_wait_ms": queueWaitMs } : {}),
+          },
         },
-      },
-      async (span) => {
-        log.info({ queueWaitMs, testCases: parsed.testCases.length }, "judge job started");
-        const r = await processJudgeJob(parsed, this.executor);
-        const withTrace = { ...r, traceparent: traceparentOf(span) };
-        setSpanAttributes(span, { "leetkob.verdict": r.overallVerdict });
-        await withSpan("judge.result_enqueue", { attributes: ids }, () =>
-          this.queue.publishResult(withTrace),
-        );
-        const seconds = (Date.now() - startedAt) / 1000;
-        instruments().judgeDuration.record(seconds, { verdict: r.overallVerdict });
-        instruments().judgeJobs.add(1, { verdict: r.overallVerdict });
-        log.info(
-          { verdict: r.overallVerdict, durationMs: Date.now() - startedAt },
-          "judge job finished",
-        );
-        return withTrace;
-      },
-    );
-    this.completedSubmissionIds.add(parsed.submissionId);
-    await this.queue.ackJob(raw);
-    return true;
+        async (span) => {
+          log.info({ queueWaitMs, testCases: parsed.testCases.length }, "judge job started");
+          const r = await processJudgeJob(parsed, slotExecutor);
+          const withTrace = { ...r, traceparent: traceparentOf(span) };
+          setSpanAttributes(span, { "leetkob.verdict": r.overallVerdict });
+          await withSpan("judge.result_enqueue", { attributes: ids }, () =>
+            slotQueue.publishResult(withTrace),
+          );
+          const seconds = (Date.now() - startedAt) / 1000;
+          instruments().judgeDuration.record(seconds, { verdict: r.overallVerdict });
+          instruments().judgeJobs.add(1, { verdict: r.overallVerdict });
+          log.info(
+            { verdict: r.overallVerdict, durationMs: Date.now() - startedAt },
+            "judge job finished",
+          );
+          return withTrace;
+        },
+      );
+      this.completedSubmissionIds.add(parsed.submissionId);
+      await slotQueue.ackJob(raw);
+      return true;
+    } finally {
+      this.inFlightSubmissionIds.delete(parsed.submissionId);
+    }
   }
 
-  async runLoop(opts: { blockTimeoutSeconds?: number } = {}): Promise<void> {
+  async runLoop(opts: JudgeRunLoopOptions = {}): Promise<void> {
     this.running = true;
     await this.recoverOnStartup();
-    while (this.running) {
-      await this.processOne(opts.blockTimeoutSeconds ?? 2);
-    }
+
+    const slotCount = Math.max(
+      1,
+      Math.min(MAX_JUDGE_CONCURRENCY, Math.floor(opts.concurrency ?? 1)),
+    );
+    const blockTimeoutSeconds = opts.blockTimeoutSeconds ?? 2;
+
+    const runSlot = async (slotIndex: number): Promise<void> => {
+      const slotQueue =
+        slotIndex === 0 ? this.queue : (opts.createSlotQueue?.(slotIndex) ?? this.queue);
+      const slotExecutor = this.createSlotExecutor();
+
+      while (this.running) {
+        const handled = await this.processOne(blockTimeoutSeconds, slotQueue, slotExecutor);
+        if (!handled && blockTimeoutSeconds === 0 && this.running) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: slotCount }, (_, idx) => runSlot(idx)));
   }
 
   stop(): void {
