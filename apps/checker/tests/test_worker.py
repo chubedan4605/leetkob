@@ -15,6 +15,7 @@ FIXTURES = Path(__file__).resolve().parents[3] / "packages" / "contracts" / "fix
 JOB_JSON = (FIXTURES / "checker-job.json").read_text(encoding="utf-8")
 RESULT_FIXTURE = json.loads((FIXTURES / "checker-result.json").read_text(encoding="utf-8"))
 
+OPTIONAL_TELEMETRY_KEYS = {"latencyMs", "inputTokens", "outputTokens", "modelCalls", "traceparent"}
 CONFIG = WorkerConfig(timeout_seconds=5.0, lab_max_cost_usd=1.0, max_spend_usd=2.0)
 
 
@@ -90,7 +91,8 @@ def test_valid_job_yields_one_result_and_empty_processing(monkeypatch):
     assert process_one(redis, lambda: provider, state, 1, CONFIG) is True
 
     [result] = _results(redis)
-    assert set(result) == set(RESULT_FIXTURE)
+    # Telemetry fields are optional extras of the contract (PA#5): latency, tokens, outcomes, trace.
+    assert set(result) - OPTIONAL_TELEMETRY_KEYS == set(RESULT_FIXTURE)
     assert result["jobId"] == RESULT_FIXTURE["jobId"]
     assert result["promptVersion"] == PROMPT_VERSION
     assert result["costUsd"] == pytest.approx(0.25)
