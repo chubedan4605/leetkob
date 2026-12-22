@@ -17,6 +17,8 @@ leetkob/
 │   ├── judge/            # Judge Worker (TypeScript + hardened Docker C++17 sandbox — KHÔNG DB, KHÔNG LLM Key)
 │   ├── checker/          # Constraint Checker (Python 3.11+ + tree-sitter-cpp + google-genai + CLI + Guardrails)
 │   └── web/              # Giao diện Sinh viên & Hàng chờ duyệt TA chống duyệt mù (React + Vite + Tailwind)
+├── docs/
+│   └── postmortem/       # Post-mortem sự cố thật (PA#5): 2026-12-01 Gemini 503 làm đỏ Eval gate
 ├── eval/
 │   ├── custom_cases/     # Bộ ca tự viết (trap, injection, disguised)
 │   └── runs/             # Lần chạy lưu trữ từ PA#3
