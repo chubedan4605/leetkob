@@ -85,6 +85,17 @@ By hand: kiểm tra Branch Protection trên `main`, kiểm thử độc lập 10
 
 ---
 
+## 2026-12-22 — PA#5 R1 (Nhật Phong): Shared Contracts, Transactional Publish, Appeals & Grade Override, Real-Time SSE, Seed 80 SV & Web UI (`PA5-T01` → `PA5-T09`)
+
+Tool: Antigravity (Gemini 4).
+Asked for: lên kế hoạch và triển khai toàn bộ phần việc R1 cho PA#5 trên nhánh `feat/pa5-r1-core`: khóa `ACCESS.md` trong `.gitignore`, mở rộng `@leetkob/contracts`, Publish transactional lưu bảng `Grade` + `AuditLog` kèm API đóng hạn sớm `POST /labs/:labId/close`, bộ API Appeals + Manual Grade Override (`docs/contract/appeals.md`), nâng cấp SSE realtime, seed idempotent 80 SV (`CS101-LOAD`), giao diện SV/TA/Footer version và bộ test tự động hóa đủ 6 bước Walkthrough Tiêu chí 2.
+Kept: khóa `.gitignore` cho `ACCESS.md`; thêm trường optional `traceparent`/`enqueuedAt` tương thích ngược PA#4 cùng `VersionResponseSchema` & Appeals schemas; Publish transactional tính & upsert bảng `Grade` (tái sử dụng `calculateFinalScore` theo FAQ-04/FAQ-11) và ghi `AuditLog` idempotent; đặt thứ tự kiểm tra `403 NOT_SUBMISSION_OWNER` trước `409 GRADES_NOT_PUBLISHED` tại `POST /submissions/:id/appeals` để Bước 6 và Bước 2b trả đúng mã lỗi RFC 9457 ngay cả khi `findingId` còn ẩn; khóa mở lại khiếu nại (`409 APPEAL_ALREADY_EXISTS`, FAQ-14) và cập nhật `Grade.finalScore` + `AuditLog` (`who/when/why/oldScore->newScore`) khi TA Accept hoặc Override; UI SV/TA đầy đủ + Footer gọi `/api/v1/version`; bộ test `appeals.test.ts` chạy khép kín 6 bước Walkthrough (65/65 tests xanh toàn workspace).
+Changed: (1) phát hiện lỗi biên trong `closeLabEarly`: nếu đặt `dueAt = now` thì gọi `POST /publish` ngay sau `POST /close` dưới clock đóng băng vẫn bị `now <= lab.dueAt` (`409 DEADLINE_NOT_PASSED`) → đổi sang `dueAt = closedAt - 1s` để vừa khóa nộp bài mới vừa mở Publish ngay; (2) phát hiện bản production Docker chạy `node apps/api/dist/seed.js` biên dịch từ `apps/api/src/seed.ts` chứ không chạy `prisma/seed.ts` → đồng bộ seed 80 SV (`CS101-LOAD`, đọc `MARKING_SEED_PASSWORD`) vào cả hai file để không bị thiếu tài khoản khi deploy EC2; (3) khi dùng `reply.hijack()` cho SSE stream trong Fastify, header CORS bị bỏ qua nếu không chép thủ công → sao chép `reply.getHeaders()` sang `reply.raw.writeHead` và dùng `fetch()` stream kèm `Authorization: Bearer` trên client; (4) chuẩn hóa định dạng Prettier LF trên toàn bộ 20 file sửa/mới để khớp CI Ubuntu.
+Rejected: dùng `EventSource` với JWT trên query URL (`?token=...`) cho SSE vì sẽ làm lộ Bearer token vào access log Caddy/API (dính bẫy khóa trần 4/20đ Tiêu chí 3); thêm nút "Duyệt tất cả" cho đề xuất vi phạm LLM trên `TaReviewQueuePanel`; tính điểm sau Publish chỉ bằng cách cộng lại từ `Finding` mà bỏ qua bảng `Grade` (sẽ làm sai điểm sau khi TA `grade-override`).
+By hand: đối chiếu toàn bộ 6 bước Walkthrough và 13 mã PO FAQ (`FAQ-01..06`, `FAQ-08..14`) với `docs/LeeTKOB - PA#5 Task Plan & Rubric Tracker.xlsx`, xác nhận cổng Mức 2 (`packages/contracts`, `.gitignore`), và kiểm tra tách nhánh sạch từ `main` trước khi push.
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
 - **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.

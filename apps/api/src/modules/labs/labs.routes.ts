@@ -267,4 +267,62 @@ export function registerLabRoutes(
 
     return reply.status(201).send({ lab: serializeLab(created, true) });
   });
+
+  /**
+   * POST /api/v1/labs/:labId/close
+   * Theo PA5-T02 & FAQ-12: Cho phép TA phụ trách lớp chốt hạn nộp sớm (`dueAt <= now`)
+   * để mở khóa bước Publish điểm khi đã hoàn tất duyệt Review Queue.
+   */
+  app.post("/api/v1/labs/:labId/close", async (request, reply) => {
+    const now = deps.clock();
+    const principal = authenticateRequest(request.headers.authorization, authOpts());
+    const { labId } = LabIdParamsSchema.parse(request.params);
+
+    if (principal.role !== "TA" && principal.role !== "ADMIN") {
+      throw new ProblemError({
+        status: 403,
+        typeSlug: "forbidden-class-access",
+        title: "Only class TAs may close lab submissions early",
+        detail: "Students cannot close lab deadlines (FAQ-01, FAQ-12).",
+        code: "FORBIDDEN_ROLE",
+      });
+    }
+
+    const lab = await deps.repo.findLabById(labId);
+    if (!lab) {
+      throw new ProblemError({
+        status: 404,
+        typeSlug: "lab-not-found",
+        title: "Lab not found",
+        detail: `No lab exists with id ${labId}.`,
+        code: "LAB_NOT_FOUND",
+      });
+    }
+
+    if (principal.role === "TA") {
+      const isClassTa = await deps.repo.isClassMember(lab.classId, principal.userId, "TA");
+      if (!isClassTa) {
+        throw new ProblemError({
+          status: 403,
+          typeSlug: "forbidden-class-access",
+          title: "TA is not assigned to this lab's class",
+          detail: `TA ${principal.userId} is not assigned to class ${lab.classId} (FAQ-01).`,
+          code: "NOT_CLASS_TA",
+        });
+      }
+    }
+
+    const updated = await deps.repo.closeLabEarly(labId, principal.userId, now);
+    if (!updated) {
+      throw new ProblemError({
+        status: 404,
+        typeSlug: "lab-not-found",
+        title: "Lab not found",
+        detail: `No lab exists with id ${labId}.`,
+        code: "LAB_NOT_FOUND",
+      });
+    }
+
+    return reply.status(200).send({ lab: serializeLab(updated, true) });
+  });
 }

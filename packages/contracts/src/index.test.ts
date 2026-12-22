@@ -1,11 +1,19 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  APPEAL_ERROR_CODES,
+  AppealStatusSchema,
   CheckerJobPayloadSchema,
   CheckerResultPayloadSchema,
+  CreateAppealBodySchema,
   CreateSubmissionBodySchema,
+  JudgeJobPayloadSchema,
+  JudgeResultPayloadSchema,
+  ManualGradeOverrideBodySchema,
   ProblemDetailsSchema,
+  ResolveAppealBodySchema,
   SANDBOX_DEFAULTS,
+  VersionResponseSchema,
 } from "./index.js";
 
 function readFixture(name: string): Record<string, unknown> {
@@ -64,5 +72,82 @@ describe("@leetkob/contracts", () => {
     expect(CheckerResultPayloadSchema.safeParse(hardRuleOnly).success).toBe(true);
     expect(CheckerResultPayloadSchema.safeParse(withoutJobId).success).toBe(false);
     expect(CheckerResultPayloadSchema.safeParse(withoutCost).success).toBe(false);
+  });
+
+  it("supports optional traceparent and enqueuedAt on queue payloads while staying backward-compatible", () => {
+    const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    const enqueuedAt = "2026-12-22T02:00:00.000Z";
+
+    const judgeJob = JudgeJobPayloadSchema.parse({
+      jobId: "11111111-1111-4111-8111-111111111111",
+      submissionId: "22222222-2222-4222-8222-222222222222",
+      labId: "33333333-3333-4333-8333-333333333333",
+      sourceCode: "int main() { return 0; }",
+      testCases: [],
+      traceparent,
+      enqueuedAt,
+    });
+    expect(judgeJob.traceparent).toBe(traceparent);
+    expect(judgeJob.enqueuedAt).toBe(enqueuedAt);
+
+    const judgeRes = JudgeResultPayloadSchema.parse({
+      submissionId: "22222222-2222-4222-8222-222222222222",
+      labId: "33333333-3333-4333-8333-333333333333",
+      overallVerdict: "AC",
+      testResults: [],
+      completedAt: "2026-12-22T02:00:02.000Z",
+      traceparent,
+    });
+    expect(judgeRes.traceparent).toBe(traceparent);
+
+    const checkerJob = CheckerJobPayloadSchema.parse({
+      ...readFixture("checker-job.json"),
+      traceparent,
+    });
+    expect(checkerJob.traceparent).toBe(traceparent);
+  });
+
+  it("validates PA#5 Version, Appeals, and ManualGradeOverride contracts", () => {
+    const ver = VersionResponseSchema.parse({
+      service: "leetkob-api",
+      commit: "ccc39831234567890abcdef1234567890abcdef1",
+      shortCommit: "ccc3983",
+      tag: "pa5",
+      builtAt: "2026-12-22T02:00:00.000Z",
+    });
+    expect(ver.tag).toBe("pa5");
+
+    expect(AppealStatusSchema.parse("PENDING")).toBe("PENDING");
+    expect(
+      CreateAppealBodySchema.parse({
+        constraintCode: "C1",
+        reason: "I implemented merge sort without std::sort.",
+      }).constraintCode,
+    ).toBe("C1");
+
+    expect(
+      ResolveAppealBodySchema.parse({
+        decision: "ACCEPTED",
+        reason: "Verified custom merge sort implementation.",
+      }).decision,
+    ).toBe("ACCEPTED");
+
+    expect(
+      ManualGradeOverrideBodySchema.parse({
+        finalScore: 8.5,
+        reason: "Re-evaluated after TA review per FAQ-12.",
+      }).finalScore,
+    ).toBe(8.5);
+
+    expect(
+      ManualGradeOverrideBodySchema.safeParse({
+        finalScore: 11,
+        reason: "Too high",
+      }).success,
+    ).toBe(false);
+
+    expect(APPEAL_ERROR_CODES.NOT_SUBMISSION_OWNER).toBe("NOT_SUBMISSION_OWNER");
+    expect(APPEAL_ERROR_CODES.GRADES_NOT_PUBLISHED).toBe("GRADES_NOT_PUBLISHED");
+    expect(APPEAL_ERROR_CODES.APPEAL_ALREADY_EXISTS).toBe("APPEAL_ALREADY_EXISTS");
   });
 });

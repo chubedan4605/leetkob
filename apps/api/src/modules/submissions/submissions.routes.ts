@@ -11,37 +11,80 @@ import {
 import { authenticateRequest } from "../../common/auth.js";
 import { ProblemError } from "../../common/problem-error.js";
 import { calculateFinalScore } from "../../domain/grading-rules.js";
-import type { ReviewQueueFindingRecord, SubmissionsRepository } from "./submissions.repository.js";
+import type {
+  AppealRecord,
+  AuditLogRecord,
+  GradeRecord,
+  ReviewQueueFindingRecord,
+  SubmissionsRepository,
+} from "./submissions.repository.js";
+
+function serializeAppealForStudent(appeal: AppealRecord) {
+  return {
+    id: appeal.id,
+    findingId: appeal.findingId,
+    constraintCode: appeal.constraintCode,
+    studentReason: appeal.studentReason,
+    status: appeal.status,
+    taResponse: appeal.taResponse,
+    resolvedById: appeal.resolvedById,
+    resolvedByName: appeal.resolvedByName,
+    createdAt: appeal.createdAt.toISOString(),
+    resolvedAt: appeal.resolvedAt ? appeal.resolvedAt.toISOString() : null,
+  };
+}
+
+function serializeAuditLog(log: AuditLogRecord) {
+  return {
+    id: log.id,
+    action: log.action,
+    actorId: log.actorId,
+    actorName: log.actorName ?? null,
+    reason: log.reason,
+    before: log.beforeJson,
+    after: log.afterJson,
+    createdAt: log.createdAt.toISOString(),
+  };
+}
 
 function buildPublishedGradeSummary(
   verdict: JudgeVerdict,
   findings: readonly ReviewQueueFindingRecord[],
+  persistedGrade?: GradeRecord | null,
+  appeals: readonly AppealRecord[] = [],
+  auditLogs: readonly AuditLogRecord[] = [],
 ) {
+  const appealsByFindingId = new Map(appeals.map((a) => [a.findingId, a]));
   const approvedViolations = findings.filter((f) => f.taDecision === "APPROVED_VIOLATION");
   const seenConstraints = new Set<string>();
   const publishedDeductions: Array<{
+    findingId: string;
     constraintCode: string;
     constraintText: string;
     deduction: number;
     evidence: ReviewQueueFindingRecord["evidence"];
+    appeal: ReturnType<typeof serializeAppealForStudent> | null;
   }> = [];
 
   for (const f of approvedViolations) {
     const code = f.constraintCode ?? f.constraintId;
     if (seenConstraints.has(code)) continue;
     seenConstraints.add(code);
+    const linkedAppeal = appealsByFindingId.get(f.id) ?? null;
     publishedDeductions.push({
+      findingId: f.id,
       constraintCode: code,
       constraintText: f.constraintText ?? "",
       deduction: f.deduction ?? 0,
       evidence: f.evidence,
+      appeal: linkedAppeal ? serializeAppealForStudent(linkedAppeal) : null,
     });
   }
 
   const totalDeduction = Number(
     publishedDeductions.reduce((sum, item) => sum + item.deduction, 0).toFixed(2),
   );
-  const finalScore = calculateFinalScore({
+  const computedScore = calculateFinalScore({
     verdict,
     confirmedDeductions: publishedDeductions.map((d) => ({
       constraintId: d.constraintCode,
@@ -49,7 +92,15 @@ function buildPublishedGradeSummary(
     })),
   });
 
-  return { publishedDeductions, totalDeduction, finalScore };
+  return {
+    publishedDeductions,
+    totalDeduction,
+    finalScore: persistedGrade ? persistedGrade.finalScore : computedScore,
+    isManualOverride: persistedGrade?.isManualOverride ?? false,
+    overrideReason: persistedGrade?.overrideReason ?? null,
+    appeals: appeals.map(serializeAppealForStudent),
+    gradeAuditHistory: auditLogs.map(serializeAuditLog),
+  };
 }
 
 export interface JudgeQueueEnqueuer {
@@ -76,6 +127,8 @@ export function registerSubmissionRoutes(
     queue: JudgeQueueEnqueuer;
     jwtSecret?: string;
     passSampleRng?: () => number;
+    ssePollIntervalMs?: number;
+    sseMaxDurationMs?: number;
   },
 ): void {
   const authOpts = () => ({ jwtSecret: deps.jwtSecret, now: deps.clock() });
@@ -271,13 +324,35 @@ export function registerSubmissionRoutes(
 
     const submissions = await deps.repo.listSubmissionsByLab(labId, filterStudentId);
     const publishedFindingsBySub = new Map<string, ReviewQueueFindingRecord[]>();
+    const gradesBySub = new Map<string, GradeRecord>();
+    const appealsBySub = new Map<string, AppealRecord[]>();
+    const auditsBySub = new Map<string, AuditLogRecord[]>();
+
     if (lab.publishedAt !== null) {
-      const allFindings = await deps.repo.listReviewQueueByLab(labId);
+      const [allFindings, allGrades, allAppeals] = await Promise.all([
+        deps.repo.listReviewQueueByLab(labId),
+        deps.repo.listGradesByLab(labId),
+        deps.repo.listAppealsByLab(labId),
+      ]);
       for (const f of allFindings) {
         const list = publishedFindingsBySub.get(f.submissionId) ?? [];
         list.push(f);
         publishedFindingsBySub.set(f.submissionId, list);
       }
+      for (const g of allGrades) {
+        gradesBySub.set(g.submissionId, g);
+      }
+      for (const a of allAppeals) {
+        const list = appealsBySub.get(a.submissionId) ?? [];
+        list.push(a);
+        appealsBySub.set(a.submissionId, list);
+      }
+      const countedIds = submissions.filter((s) => s.isCounted).map((s) => s.id);
+      await Promise.all(
+        countedIds.map(async (subId) => {
+          auditsBySub.set(subId, await deps.repo.listAuditLogsForEntity("Submission", subId));
+        }),
+      );
     }
 
     return reply.status(200).send({
@@ -295,8 +370,15 @@ export function registerSubmissionRoutes(
         judgedAt: s.judgedAt ? s.judgedAt.toISOString() : null,
         passedTests: s.passedTests ?? 0,
         totalTests: s.totalTests ?? 0,
+        testResults: s.testResults ?? [],
         ...(lab.publishedAt !== null
-          ? buildPublishedGradeSummary(s.verdict, publishedFindingsBySub.get(s.id) ?? [])
+          ? buildPublishedGradeSummary(
+              s.verdict,
+              publishedFindingsBySub.get(s.id) ?? [],
+              gradesBySub.get(s.id) ?? null,
+              appealsBySub.get(s.id) ?? [],
+              auditsBySub.get(s.id) ?? [],
+            )
           : {}),
       })),
     });
@@ -347,14 +429,22 @@ export function registerSubmissionRoutes(
     // Theo Brief Sec. 3, FAQ-12 & PA#4 Criterion 4:
     // Publish là hành động DUY NHẤT làm khoản trừ điểm hiển thị với sinh viên.
     const isPublished = lab !== null && lab.publishedAt !== null;
-    const publishedSummary = isPublished
-      ? buildPublishedGradeSummary(
-          sub.verdict,
-          (await deps.repo.listReviewQueueByLab(sub.labId)).filter(
-            (f) => f.submissionId === sub.id,
-          ),
-        )
-      : {};
+    let publishedSummary = {};
+    if (isPublished) {
+      const [labFindings, grade, appeals, auditLogs] = await Promise.all([
+        deps.repo.listReviewQueueByLab(sub.labId),
+        deps.repo.findGradeBySubmissionId(sub.id),
+        deps.repo.listAppealsBySubmission(sub.id),
+        deps.repo.listAuditLogsForEntity("Submission", sub.id),
+      ]);
+      publishedSummary = buildPublishedGradeSummary(
+        sub.verdict,
+        labFindings.filter((f) => f.submissionId === sub.id),
+        grade,
+        appeals,
+        auditLogs,
+      );
+    }
 
     return reply.status(200).send({
       submissionId: sub.id,
@@ -369,6 +459,7 @@ export function registerSubmissionRoutes(
       judgedAt: sub.judgedAt ? sub.judgedAt.toISOString() : null,
       passedTests: sub.passedTests ?? 0,
       totalTests: sub.totalTests ?? 0,
+      testResults: sub.testResults ?? [],
       ...publishedSummary,
     });
   });
@@ -438,10 +529,15 @@ export function registerSubmissionRoutes(
       });
     }
 
-    const { alreadyPublished } = await deps.repo.markLabPublished(labId, now);
+    const { alreadyPublished, publishedAt, gradedCount } = await deps.repo.markLabPublished(
+      labId,
+      now,
+      principal.userId,
+    );
     return reply.status(200).send({
       labId,
-      publishedAt: (lab.publishedAt ?? now).toISOString(),
+      publishedAt: publishedAt.toISOString(),
+      gradedCount,
       idempotentReplay: alreadyPublished,
     });
   });
@@ -500,7 +596,11 @@ export function registerSubmissionRoutes(
 
   /**
    * GET /api/v1/submissions/:submissionId/events
-   * Realtime Judge Verdict stream via Server-Sent Events (Feature D4, FAQ-02: hides test input/output)
+   * Realtime Judge Verdict stream via Server-Sent Events (PA5-T05, Feature D4, FAQ-02).
+   * - Authenticates strictly via Authorization Bearer header (NEVER query string token).
+   * - Keeps stream open polling every 400ms across PENDING -> RUNNING -> terminal verdict,
+   *   then closes cleanly (and cleans timers on client disconnect).
+   * - Hides hidden test case input/output & pre-publish constraint findings.
    */
   app.get("/api/v1/submissions/:submissionId/events", async (request, reply) => {
     const principal = authenticateRequest(request.headers.authorization, authOpts());
@@ -527,17 +627,126 @@ export function registerSubmissionRoutes(
       });
     }
 
+    if (principal.role === "TA") {
+      const lab = await deps.repo.findLabById(sub.labId);
+      if (lab && !(await deps.repo.isClassMember(lab.classId, principal.userId, "TA"))) {
+        throw new ProblemError({
+          status: 403,
+          typeSlug: "forbidden-class-access",
+          title: "TA is not assigned to this lab's class",
+          detail: "TA cannot subscribe to submissions from another class (FAQ-01).",
+          code: "NOT_CLASS_TA",
+        });
+      }
+    }
+
+    const isTerminal = (verdict: JudgeVerdict) => verdict !== "PENDING" && verdict !== "RUNNING";
+    const serializeVerdictEvent = (s: {
+      id: string;
+      verdict: JudgeVerdict;
+      compileMessage?: string | null;
+      passedTests?: number;
+      totalTests?: number;
+      judgedAt?: Date | null;
+      testResults?: Array<{
+        orderIndex: number;
+        verdict: string;
+        cpuTimeMs: number;
+        memoryKb: number;
+      }>;
+    }) =>
+      JSON.stringify({
+        submissionId: s.id,
+        overallVerdict: s.verdict,
+        compileMessage: s.compileMessage ?? null,
+        passedTests: s.passedTests ?? 0,
+        totalTests: s.totalTests ?? 0,
+        judgedAt: s.judgedAt ? s.judgedAt.toISOString() : null,
+        testResults: s.testResults ?? [],
+      });
+
+    reply.hijack();
+    const corsHeaders = reply.getHeaders();
+    const rawHeaders: Record<string, string | string[]> = {};
+    for (const [k, v] of Object.entries(corsHeaders)) {
+      if (typeof v === "string" || Array.isArray(v)) {
+        rawHeaders[k] = v;
+      } else if (typeof v === "number") {
+        rawHeaders[k] = String(v);
+      }
+    }
+
     reply.raw.writeHead(200, {
+      ...rawHeaders,
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
     });
 
-    const initialEvent = JSON.stringify({
-      submissionId: sub.id,
-      overallVerdict: sub.verdict,
+    let lastPayload = serializeVerdictEvent(sub);
+    reply.raw.write(`event: verdict\ndata: ${lastPayload}\n\n`);
+
+    if (isTerminal(sub.verdict)) {
+      reply.raw.end();
+      return;
+    }
+
+    const pollIntervalMs = deps.ssePollIntervalMs ?? 400;
+    const maxDurationMs = deps.sseMaxDurationMs ?? 120_000;
+
+    await new Promise<void>((resolve) => {
+      let closed = false;
+      let polling = false;
+
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(pollTimer);
+        clearInterval(keepAliveTimer);
+        clearTimeout(maxTimer);
+        if (!reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+        resolve();
+      };
+
+      const pollTimer = setInterval(() => {
+        if (closed || polling) return;
+        polling = true;
+        void deps.repo
+          .findSubmissionById(submissionId)
+          .then((latest) => {
+            if (closed) return;
+            if (!latest) {
+              cleanup();
+              return;
+            }
+            const nextPayload = serializeVerdictEvent(latest);
+            if (nextPayload !== lastPayload) {
+              lastPayload = nextPayload;
+              reply.raw.write(`event: verdict\ndata: ${nextPayload}\n\n`);
+            }
+            if (isTerminal(latest.verdict)) {
+              cleanup();
+            }
+          })
+          .catch(() => {
+            // Transient poll failure; keep stream alive until next tick or maxDuration
+          })
+          .finally(() => {
+            polling = false;
+          });
+      }, pollIntervalMs);
+
+      const keepAliveTimer = setInterval(() => {
+        if (!closed && !reply.raw.writableEnded) {
+          reply.raw.write(": ping\n\n");
+        }
+      }, 15_000);
+
+      const maxTimer = setTimeout(cleanup, maxDurationMs);
+      request.raw.on("close", cleanup);
     });
-    reply.raw.write(`event: verdict\ndata: ${initialEvent}\n\n`);
-    reply.raw.end();
   });
 }

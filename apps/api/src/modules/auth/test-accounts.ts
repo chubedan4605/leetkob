@@ -73,6 +73,71 @@ export const DEMO_ACCOUNTS = [
   },
 ] as const;
 
+/**
+ * PA#5 Load Test Class & Accounts (PA5-T08, Criterion 4):
+ * Dedicated class `CS101-LOAD` with 1 TA + 80 distinct synthetic student accounts
+ * (`loadstudent01..loadstudent80@leetkob.test`) so the 80-student load test stays isolated
+ * from the walkthrough classes (`CS101-A`, `CS101-B`). Zero real personal data.
+ */
+export const LOAD_TEST_CLASS = {
+  id: "11111111-1111-4111-8111-111111111103",
+  code: "CS101-LOAD",
+  name: "Intro to C++ — Load Test Class",
+  inviteCode: "JOIN-CS101-LOAD",
+} as const;
+
+export const DEFAULT_LOAD_SEED_PASSWORD = "LoadTestPassword123!";
+
+export function resolveSeedPassword(
+  fallbackPassword: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const fromEnv = env.MARKING_SEED_PASSWORD?.trim();
+  return fromEnv && fromEnv.length > 0 ? fromEnv : fallbackPassword;
+}
+
+export interface SeedAccountSpec {
+  id: string;
+  email: string;
+  password: string;
+  fullName: string;
+  studentCode: string | null;
+  globalRole: "ADMIN" | "USER";
+  memberships: Array<{ classId: string; role: "TA" | "STUDENT" }>;
+}
+
+export function buildLoadTestAccounts(
+  password: string = resolveSeedPassword(DEFAULT_LOAD_SEED_PASSWORD),
+): SeedAccountSpec[] {
+  const accounts: SeedAccountSpec[] = [
+    {
+      id: "00000000-0000-4000-8000-000000000100",
+      email: "ta-load@leetkob.test",
+      password,
+      fullName: "Load Test TA",
+      studentCode: null,
+      globalRole: "USER",
+      memberships: [{ classId: LOAD_TEST_CLASS.id, role: "TA" }],
+    },
+  ];
+
+  for (let i = 1; i <= 80; i++) {
+    const pad2 = String(i).padStart(2, "0");
+    const pad4 = String(i).padStart(4, "0");
+    accounts.push({
+      id: `00000000-0000-4000-8000-0000000010${pad2}`,
+      email: `loadstudent${pad2}@leetkob.test`,
+      password,
+      fullName: `Load Test Student ${pad2}`,
+      studentCode: `LOAD${pad4}`,
+      globalRole: "USER",
+      memberships: [{ classId: LOAD_TEST_CLASS.id, role: "STUDENT" }],
+    });
+  }
+
+  return accounts;
+}
+
 export function seedInMemoryDemoAccounts(
   authRepo: InMemoryAuthRepository,
   subRepo?: InMemorySubmissionsRepository,
@@ -103,6 +168,7 @@ export function seedInMemoryDemoAccounts(
     });
 
     if (subRepo) {
+      subRepo.seedUserDirectory(acc.id, acc.fullName, acc.email);
       for (const m of acc.memberships) {
         subRepo.seedMember(m.classId, acc.id, m.role);
       }

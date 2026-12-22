@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { SANDBOX_DEFAULTS } from "@leetkob/contracts";
-import { Check, Clock, Copy, FileCode2, RefreshCw, RotateCcw, Send, Upload } from "lucide-react";
+import {
+  Check,
+  Clock,
+  Copy,
+  FileCode2,
+  Lock,
+  MessageSquareWarning,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Upload,
+} from "lucide-react";
 import {
   ApiError,
+  createAppealApi,
   listLabSubmissionsApi,
   submitSolutionApi,
+  subscribeSubmissionVerdictStream,
   type LabDto,
   type StudentSubmissionDto,
 } from "../lib/api.js";
@@ -47,10 +60,16 @@ export function StudentLabWorkspace({ lab }: StudentLabWorkspaceProps) {
   const [leftTab, setLeftTab] = useState<"statement" | "submissions">("statement");
   const [sourceCode, setSourceCode] = useState(DEFAULT_CPP);
   const [submissions, setSubmissions] = useState<StudentSubmissionDto[]>([]);
+  const [isPublished, setIsPublished] = useState(lab.publishedAt !== null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [appealDrafts, setAppealDrafts] = useState<Record<string, string>>({});
+  const [appealBusyKey, setAppealBusyKey] = useState<string | null>(null);
+  const [appealFeedback, setAppealFeedback] = useState<
+    Record<string, { kind: "error" | "success"; text: string }>
+  >({});
   const gutterRef = useRef<HTMLDivElement>(null);
 
   const codeBytes = new TextEncoder().encode(sourceCode).length;
@@ -62,24 +81,112 @@ export function StudentLabWorkspace({ lab }: StudentLabWorkspaceProps) {
     try {
       const res = await listLabSubmissionsApi(lab.id);
       setSubmissions(res.submissions);
+      setIsPublished(res.published);
     } catch {
       // Ignore transient polling errors
     }
   }
 
   useEffect(() => {
+    setIsPublished(lab.publishedAt !== null);
     void refreshSubmissions();
-  }, [lab.id]);
+  }, [lab.id, lab.publishedAt]);
 
-  // Auto-poll while any submission is queued or running inside sandbox
-  const hasInFlight = submissions.some((s) => s.status === "PENDING" || s.status === "RUNNING");
+  // Real-time SSE stream for in-flight submissions (PA5-T05), plus 1.5s fallback poll
+  const inFlightIds = submissions
+    .filter((s) => s.status === "PENDING" || s.status === "RUNNING")
+    .map((s) => s.submissionId);
+  const inFlightKey = inFlightIds.join(",");
+
   useEffect(() => {
-    if (!hasInFlight) return;
-    const timer = window.setInterval(() => {
+    if (!inFlightKey) return;
+    const controller = new AbortController();
+
+    for (const subId of inFlightKey.split(",")) {
+      void subscribeSubmissionVerdictStream(
+        subId,
+        (ev) => {
+          setSubmissions((prev) =>
+            prev.map((item) =>
+              item.submissionId === ev.submissionId
+                ? {
+                    ...item,
+                    status: ev.overallVerdict,
+                    compileMessage: ev.compileMessage,
+                    passedTests: ev.passedTests,
+                    totalTests: ev.totalTests,
+                    judgedAt: ev.judgedAt,
+                    testResults: ev.testResults,
+                  }
+                : item,
+            ),
+          );
+        },
+        controller.signal,
+      ).catch(() => {
+        // Fallback polling below keeps UI synced if stream aborts or drops
+      });
+    }
+
+    const fallbackTimer = window.setInterval(() => {
       void refreshSubmissions();
     }, 1500);
-    return () => window.clearInterval(timer);
-  }, [hasInFlight, lab.id]);
+
+    return () => {
+      controller.abort();
+      window.clearInterval(fallbackTimer);
+    };
+  }, [inFlightKey, lab.id]);
+
+  async function handleSubmitAppeal(
+    submissionId: string,
+    constraintCode: string,
+    draftKey: string,
+    fallbackReason?: string,
+  ): Promise<void> {
+    const reason = (appealDrafts[draftKey] ?? fallbackReason ?? "").trim();
+    if (reason.length < 5) {
+      setAppealFeedback((prev) => ({
+        ...prev,
+        [draftKey]: {
+          kind: "error",
+          text: "Vui lòng nhập giải thích tối thiểu 5 ký tự (FAQ-13).",
+        },
+      }));
+      return;
+    }
+
+    setAppealBusyKey(draftKey);
+    setAppealFeedback((prev) => {
+      const next = { ...prev };
+      delete next[draftKey];
+      return next;
+    });
+
+    try {
+      await createAppealApi(submissionId, { constraintCode, reason });
+      setAppealDrafts((prev) => ({ ...prev, [draftKey]: "" }));
+      setAppealFeedback((prev) => ({
+        ...prev,
+        [draftKey]: {
+          kind: "success",
+          text: `Đã gửi khiếu nại cho ${constraintCode}. Chờ TA xem xét (FAQ-13).`,
+        },
+      }));
+      await refreshSubmissions();
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? `${err.code ? `[${err.code}] ` : ""}${err.message}`
+          : "Không thể gửi khiếu nại.";
+      setAppealFeedback((prev) => ({
+        ...prev,
+        [draftKey]: { kind: "error", text: message },
+      }));
+    } finally {
+      setAppealBusyKey(null);
+    }
+  }
 
   function handleFileUpload(e: ChangeEvent<HTMLInputElement>): void {
     const file = e.target.files?.[0];
@@ -370,15 +477,292 @@ export function StudentLabWorkspace({ lab }: StudentLabWorkspaceProps) {
                         <span className="font-mono-code tabular-nums">
                           {sub.judgedAt
                             ? `Qua ${sub.passedTests}/${sub.totalTests} tests`
-                            : "Đang chạy trong sandbox..."}
+                            : "Đang chạy trong sandbox (SSE live)..."}
                         </span>
                       </div>
 
-                      {sub.status === "AC" && (
-                        <p className="text-[11px] text-[var(--text-muted)]">
-                          Đã đạt Accepted — chờ TA duyệt ràng buộc trước khi Publish (FAQ-08,
-                          FAQ-12).
-                        </p>
+                      {/* Per-test-case verdicts (FAQ-02: hides hidden test I/O) */}
+                      {sub.testResults && sub.testResults.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {sub.testResults.map((tr) => (
+                            <span
+                              key={tr.orderIndex}
+                              className={`font-mono-code rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${verdictPillStyle(tr.verdict)}`}
+                            >
+                              T{tr.orderIndex + 1}: {tr.verdict} ({Math.round(tr.cpuTimeMs)}ms)
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* BEFORE PUBLISH: hide findings & allow testing early-appeal guard (FAQ-08, FAQ-13) */}
+                      {!isPublished && sub.status === "AC" && (
+                        <div className="space-y-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2.5">
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Đã đạt Accepted. Kết quả soát ràng buộc và điểm chính thức chỉ hiện sau
+                            khi TA duyệt và Publish (FAQ-08, FAQ-12).
+                          </p>
+                          {sub.isCounted && lab.constraints.length > 0 && (
+                            <div className="space-y-1.5">
+                              <button
+                                type="button"
+                                disabled={appealBusyKey === `early:${sub.submissionId}`}
+                                onClick={() =>
+                                  void handleSubmitAppeal(
+                                    sub.submissionId,
+                                    lab.constraints[0]!.code,
+                                    `early:${sub.submissionId}`,
+                                    "Kiểm tra quy tắc chặn khiếu nại trước Publish (FAQ-13).",
+                                  )
+                                }
+                                className="oj-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px]"
+                              >
+                                <Lock className="h-3 w-3" />
+                                <span>Khiếu nại (đang khóa trước Publish)</span>
+                              </button>
+                              {appealFeedback[`early:${sub.submissionId}`] && (
+                                <p
+                                  role="alert"
+                                  className="text-[11px] font-medium text-[var(--verdict-wa)]"
+                                >
+                                  {appealFeedback[`early:${sub.submissionId}`]!.text}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* AFTER PUBLISH: Published Grade, Confirmed Deductions & Appeals (PA5-T06) */}
+                      {isPublished && sub.isCounted && typeof sub.finalScore === "number" && (
+                        <div className="space-y-3 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                                Điểm công bố:
+                              </span>
+                              <span className="font-mono-code rounded bg-[var(--accent-soft)] px-2 py-0.5 text-sm font-bold text-[var(--accent)] tabular-nums">
+                                {sub.finalScore.toFixed(2).replace(/\.00$/, "")} / 10
+                              </span>
+                            </div>
+                            {sub.isManualOverride && (
+                              <span className="rounded bg-[var(--verdict-info-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--verdict-info)]">
+                                TA đã đính chính (FAQ-12)
+                              </span>
+                            )}
+                          </div>
+
+                          {sub.isManualOverride && sub.overrideReason && (
+                            <p className="text-[11px] text-[var(--text-secondary)]">
+                              Lý do chỉnh điểm của TA: {sub.overrideReason}
+                            </p>
+                          )}
+
+                          {/* Confirmed Deductions List + Appeal Controls */}
+                          {sub.publishedDeductions && sub.publishedDeductions.length > 0 ? (
+                            <div className="space-y-2.5">
+                              <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                                Khoản trừ đã xác nhận ({sub.publishedDeductions.length}):
+                              </div>
+                              {sub.publishedDeductions.map((ded) => {
+                                const draftKey = `${sub.submissionId}:${ded.constraintCode}`;
+                                const feedback = appealFeedback[draftKey];
+                                return (
+                                  <div
+                                    key={ded.findingId}
+                                    className="space-y-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                                        {ded.constraintCode}: {ded.constraintText}
+                                      </span>
+                                      <span className="font-mono-code rounded bg-[var(--verdict-wa-bg)] px-1.5 py-0.5 font-semibold text-[var(--verdict-wa)] tabular-nums">
+                                        -{ded.deduction}đ
+                                      </span>
+                                    </div>
+
+                                    {ded.evidence.map((ev) => (
+                                      <div
+                                        key={ev.line}
+                                        className="font-mono-code border-l-2 border-[var(--verdict-wa)] bg-[var(--bg-inset)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
+                                      >
+                                        <span className="mr-1.5 text-[var(--verdict-wa)]">
+                                          Dòng {ev.line}:
+                                        </span>
+                                        {ev.text}
+                                      </div>
+                                    ))}
+
+                                    {ded.appeal ? (
+                                      <div className="space-y-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2 text-[11px]">
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                          <span className="font-semibold text-[var(--text-primary)]">
+                                            Khiếu nại của bạn:
+                                          </span>
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 font-medium ${
+                                              ded.appeal.status === "REJECTED"
+                                                ? "bg-[var(--verdict-wa-bg)] text-[var(--verdict-wa)]"
+                                                : ded.appeal.status === "ACCEPTED"
+                                                  ? "bg-[var(--verdict-ac-bg)] text-[var(--verdict-ac)]"
+                                                  : "bg-[var(--verdict-tle-bg)] text-[var(--verdict-tle)]"
+                                            }`}
+                                          >
+                                            {ded.appeal.status === "PENDING"
+                                              ? "Chờ TA duyệt"
+                                              : ded.appeal.status === "REJECTED"
+                                                ? "TA đã bác"
+                                                : "Đã chấp nhận"}
+                                          </span>
+                                        </div>
+                                        <p className="text-[var(--text-secondary)]">
+                                          Giải thích: {ded.appeal.studentReason}
+                                        </p>
+                                        {ded.appeal.taResponse && (
+                                          <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
+                                            <p className="font-medium text-[var(--text-primary)]">
+                                              Phản hồi TA: {ded.appeal.taResponse}
+                                            </p>
+                                            <p className="text-[10px] text-[var(--text-muted)]">
+                                              Người duyệt: {ded.appeal.resolvedByName ?? "TA"}
+                                              {ded.appeal.resolvedAt
+                                                ? ` (${new Date(ded.appeal.resolvedAt).toLocaleString("vi-VN")})`
+                                                : ""}
+                                            </p>
+                                          </div>
+                                        )}
+                                        {ded.appeal.status === "REJECTED" && (
+                                          <p className="inline-flex items-center gap-1 pt-0.5 text-[10px] text-[var(--text-muted)]">
+                                            <Lock className="h-3 w-3" />
+                                            <span>
+                                              Đã khóa mở lại từ phía sinh viên theo FAQ-14.
+                                            </span>
+                                          </p>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1.5 pt-1">
+                                        <label
+                                          htmlFor={`appeal-${draftKey}`}
+                                          className="block text-[11px] font-medium text-[var(--text-secondary)]"
+                                        >
+                                          Giải thích khiếu nại cho {ded.constraintCode} (trong 7
+                                          ngày, FAQ-13):
+                                        </label>
+                                        <textarea
+                                          id={`appeal-${draftKey}`}
+                                          rows={2}
+                                          value={appealDrafts[draftKey] ?? ""}
+                                          onChange={(e) =>
+                                            setAppealDrafts((prev) => ({
+                                              ...prev,
+                                              [draftKey]: e.target.value,
+                                            }))
+                                          }
+                                          placeholder="Giải thích vì sao bài làm tuân thủ ràng buộc..."
+                                          className="oj-input w-full px-2.5 py-1.5 text-xs"
+                                        />
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <button
+                                            type="button"
+                                            disabled={appealBusyKey === draftKey}
+                                            onClick={() =>
+                                              void handleSubmitAppeal(
+                                                sub.submissionId,
+                                                ded.constraintCode,
+                                                draftKey,
+                                              )
+                                            }
+                                            className="oj-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px]"
+                                          >
+                                            <MessageSquareWarning className="h-3 w-3" />
+                                            <span>
+                                              {appealBusyKey === draftKey
+                                                ? "Đang gửi..."
+                                                : `Gửi khiếu nại ${ded.constraintCode}`}
+                                            </span>
+                                          </button>
+                                        </div>
+                                        {feedback && (
+                                          <p
+                                            role="alert"
+                                            className={`text-[11px] ${
+                                              feedback.kind === "error"
+                                                ? "text-[var(--verdict-wa)]"
+                                                : "text-[var(--verdict-ac)]"
+                                            }`}
+                                          >
+                                            {feedback.text}
+                                          </p>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-[var(--verdict-ac)]">
+                              Không còn khoản trừ ràng buộc nào áp dụng trên bài nộp này.
+                            </p>
+                          )}
+
+                          {/* Accepted Appeals & Post-Publish Grade Audit History (who/when/why) */}
+                          {sub.appeals && sub.appeals.some((a) => a.status === "ACCEPTED") && (
+                            <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                              <div className="text-[11px] font-semibold text-[var(--verdict-ac)]">
+                                Khiếu nại đã được chấp nhận:
+                              </div>
+                              {sub.appeals
+                                .filter((a) => a.status === "ACCEPTED")
+                                .map((a) => (
+                                  <div
+                                    key={a.id}
+                                    className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 text-[11px]"
+                                  >
+                                    <div className="font-mono-code font-semibold text-[var(--verdict-ac)]">
+                                      {a.constraintCode}: Đã gỡ khoản trừ
+                                    </div>
+                                    {a.taResponse && (
+                                      <p className="mt-0.5 text-[var(--text-primary)]">
+                                        Lý do TA: {a.taResponse}
+                                      </p>
+                                    )}
+                                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                                      Người duyệt: {a.resolvedByName ?? "TA"}
+                                      {a.resolvedAt
+                                        ? ` (${new Date(a.resolvedAt).toLocaleString("vi-VN")})`
+                                        : ""}
+                                    </p>
+                                  </div>
+                                ))}
+                            </div>
+                          )}
+
+                          {sub.gradeAuditHistory && sub.gradeAuditHistory.length > 0 && (
+                            <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2 text-[10px] text-[var(--text-muted)]">
+                              <div className="font-semibold text-[var(--text-secondary)]">
+                                Nhật ký thay đổi điểm (who / when / why):
+                              </div>
+                              {sub.gradeAuditHistory.map((log) => (
+                                <div key={log.id} className="leading-relaxed">
+                                  <span className="font-mono-code font-medium text-[var(--text-primary)]">
+                                    {log.action}
+                                  </span>{" "}
+                                  bởi {log.actorName ?? log.actorId} lúc{" "}
+                                  {new Date(log.createdAt).toLocaleString("vi-VN")}
+                                  {log.before &&
+                                  log.after &&
+                                  typeof log.before.finalScore === "number" &&
+                                  typeof log.after.finalScore === "number"
+                                    ? ` (${log.before.finalScore} -> ${log.after.finalScore})`
+                                    : ""}
+                                  {log.reason ? `: ${log.reason}` : ""}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )}
 
                       {sub.compileMessage && (
