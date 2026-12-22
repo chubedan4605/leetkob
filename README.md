@@ -124,6 +124,7 @@ Container `leetkob-checker` chỉ gửi request HTTPS (`v1beta`) tới đúng du
   - `LLM_MIN_INTERVAL_SECONDS=4.5`
   - `LLM_TRANSIENT_RETRIES=3`
   - `LLM_RETRY_BASE_SECONDS=5`
+  - `LLM_TIMEOUT_RETRIES=1` (số lần thử lại khi một lệnh gọi mô hình quá `LLM_TIMEOUT_SECONDS`; `0` = tắt)
   - `LAB_MAX_COST_USD=1.00`
 
 ### Bộ dev set đã công bố (`leetkob-eval/`) và `eval.mjs` gốc

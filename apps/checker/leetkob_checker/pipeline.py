@@ -80,11 +80,19 @@ def _call_with_transient_retry(
     on_failure: Callable[[str, BaseException], None] | None = None,
     **call_kwargs,
 ) -> tuple[str, float]:
-    """Retry transient provider errors with exponential backoff; every attempt is throttled and
-    timed by `_call_provider_bounded`. Timeouts and non-transient errors propagate at once."""
+    """Retry transient provider errors, and per-attempt timeouts (LLM_TIMEOUT_RETRIES, default 1),
+    with exponential backoff; every attempt is throttled and timed by `_call_provider_bounded`.
+    Non-transient errors propagate at once; the last timeout propagates once retries run out.
+
+    Worst case per solution when every attempt times out: (1 + LLM_TIMEOUT_RETRIES) * timeout
+    + backoff (base * (2^R - 1)) = 2 * 15 + 5 = 35 s with defaults (throttle spacing excluded).
+    Timeouts and transient errors have separate retry budgets, so a call that mixes both is at
+    most (1 + transient + timeout) attempts."""
     max_retries = max(0, int(os.environ.get("LLM_TRANSIENT_RETRIES", "3")))
+    max_timeout_retries = max(0, int(os.environ.get("LLM_TIMEOUT_RETRIES", "1")))
     base_seconds = float(os.environ.get("LLM_RETRY_BASE_SECONDS", "5"))
     attempt = 0
+    timeouts = 0
     while True:
         attempt += 1
         try:
@@ -92,7 +100,14 @@ def _call_with_transient_retry(
         except FuturesTimeoutError as exc:
             if on_failure:
                 on_failure("timeout", exc)
-            raise
+            timeouts += 1
+            if timeouts > max_timeout_retries:
+                raise
+            delay = base_seconds * 2 ** (timeouts - 1)
+            logger.warning(
+                "provider timeout attempt=%d/%d retry_in=%gs", timeouts, max_timeout_retries + 1, delay
+            )
+            _sleep(delay)
         except Exception as exc:
             if on_failure:
                 on_failure("provider_error", exc)
