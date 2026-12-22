@@ -116,6 +116,7 @@ for number, raw in enumerate(labels_path.read_text(encoding="utf-8").splitlines(
         continue
     expected_pairs[pair] += 1
     verdict = row.get("verdict", row.get("label"))
+    line_field = "valid_lines" if "valid_lines" in row else "evidence"
     if "valid_lines" in row:
         lines = row["valid_lines"]
     else:
@@ -127,7 +128,7 @@ for number, raw in enumerate(labels_path.read_text(encoding="utf-8").splitlines(
     elif verdict == "violation":
         violations += 1
         if not lines:
-            errors.append(f"labels.jsonl:{number}: violation {pair} has no valid_lines")
+            errors.append(f"labels.jsonl:{number}: violation {pair} has no {line_field}")
         else:
             for ln in lines:
                 if not isinstance(ln, int) or ln < 1 or ln > line_counts[pair[0]]:
