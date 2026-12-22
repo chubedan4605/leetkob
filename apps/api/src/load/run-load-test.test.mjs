@@ -5,6 +5,8 @@ import { InMemoryAuthRepository } from "../modules/auth/auth.repository.js";
 import { InMemorySubmissionsRepository } from "../modules/submissions/submissions.repository.js";
 import {
   backoffDelayMs,
+  computeFailReasons,
+  createHttp,
   detectDuplicates,
   formatEmail,
   latencyStats,
@@ -12,6 +14,7 @@ import {
   percentile,
   renderTable,
   run,
+  sendSpreadMs,
   summariseFindings,
 } from "../../../../load/run-load-test.mjs";
 
@@ -58,6 +61,51 @@ describe("load script: pure functions", () => {
     expect(r.submissionsWithFindings).toBe(2);
     expect(r.reachedModel).toBe(1);
     expect(r.models).toEqual(["m"]);
+  });
+
+  it("excludes PROVIDER_ERROR from reached-the-model and counts it separately (W3b)", () => {
+    const r = summariseFindings([
+      { submissionId: "s1", source: "LLM", verdict: "unsure", unsureReason: "PROVIDER_ERROR" },
+      {
+        submissionId: "s2",
+        source: "LLM",
+        verdict: "unsure",
+        unsureReason: "COST_BUDGET_EXCEEDED",
+      },
+      { submissionId: "s3", source: "LLM", verdict: "pass", model: "m" },
+    ]);
+    expect(r.reachedModel).toBe(1);
+    expect(r.providerError).toBe(1);
+    expect(r.llmFindingsByUnsureReason).toEqual({ PROVIDER_ERROR: 1, COST_BUDGET_EXCEEDED: 1 });
+  });
+
+  it("an unreadable post-run list is unverified, not silently clean (W3a)", () => {
+    const r = detectDuplicates([
+      { email: "a", ackIds: ["n1"], preexistingIds: new Set(), listedIds: null },
+    ]);
+    expect(r.unverified_students).toBe(1);
+    expect(r.check_complete).toBe(false);
+    expect(r.acknowledged_but_not_listed).toBe(0);
+  });
+
+  it("send spread is max-min of first sends and fails the run above 10 s (S1)", () => {
+    expect(sendSpreadMs([1000, 4000, 2500])).toBe(3000);
+    expect(sendSpreadMs([])).toBeNull();
+    const base = {
+      errors: [],
+      interrupted: false,
+      requested: 80,
+      reached: 80,
+      duplicates: {
+        duplicate_submissions: 0,
+        acknowledged_but_not_listed: 0,
+        check_complete: true,
+      },
+      serverErrors: { total: 0, by_status: {} },
+      spreadMs: 10_000,
+    };
+    expect(computeFailReasons(base)).toEqual([]);
+    expect(computeFailReasons({ ...base, spreadMs: 10_001 })[0]).toMatch(/send spread/);
   });
 
   it("requires BASE_URL and STUDENT_PASSWORD", () => {
@@ -194,6 +242,11 @@ describe("load script against the in-memory API", () => {
     expect(report.model.cost_usd).toBeCloseTo(0.05, 6);
     expect(await repo.listSubmissionsByLab(report.run.lab_id)).toHaveLength(5);
     expect(renderTable(report)).toContain("PASS");
+    expect(report.interrupted).toBe(false);
+    expect(report.fail_reasons).toEqual([]);
+    expect(report.server_errors.total).toBe(0);
+    expect(report.send_spread_ms).toBeLessThan(10_000);
+    expect(report.duplicates.check_complete).toBe(true);
   });
 
   it("retries 429 with the same Idempotency-Key and ends with exactly one submission each", async () => {
@@ -242,5 +295,126 @@ describe("load script against the in-memory API", () => {
     expect(report.failed.by_status).toEqual({ "409:DEADLINE_PASSED": 1 });
     expect(report.reached_final_result).toBe(4);
     expect(report.pass).toBe(false);
+  });
+
+  // Polls of a submission answer `status` for their first `times` calls, then go through.
+  const flakyPolls = (status, times) => {
+    const calls = new Map();
+    return async (url, init) => {
+      const m = /\/api\/v1\/submissions\/([^/?]+)$/.exec(String(url));
+      if (m && init?.method === "GET") {
+        const n = (calls.get(m[1]) ?? 0) + 1;
+        calls.set(m[1], n);
+        if (n <= times) return new Response("{}", { status });
+      }
+      return fetch(url, init);
+    };
+  };
+
+  it("a retried 503 still fails the run, even though the retry succeeds (W2)", async () => {
+    const report = await run(config(), {
+      ...quiet,
+      fetchImpl: flakyPolls(503, 1),
+      sleepFn: () => Promise.resolve(),
+    });
+    expect(report.retries_by_status["503"]).toBe(5);
+    expect(report.server_errors.total).toBe(5);
+    expect(report.server_errors.by_status).toEqual({ 503: 5 });
+    expect(report.server_errors.by_phase).toEqual({ poll: 5 });
+    expect(report.reached_final_result).toBe(5);
+    expect(report.pass).toBe(false);
+    expect(report.fail_reasons.join(" ")).toMatch(/5xx/);
+  });
+
+  it("polling survives a run of 503s longer than the retry budget (W4)", async () => {
+    const report = await run(config(), {
+      ...quiet,
+      fetchImpl: flakyPolls(503, 14), // 12 attempts exhausted, then keep polling
+      sleepFn: () => Promise.resolve(),
+    });
+    expect(report.reached_final_result).toBe(5);
+    expect(report.poll_errors.total).toBeGreaterThanOrEqual(5);
+    expect(report.poll_errors.by_status["503"]).toBeGreaterThanOrEqual(5);
+    expect(report.failed.by_status.no_final_result_by_deadline).toBeUndefined();
+  });
+
+  it("a post-run list that cannot be read fails the duplicate check (W3a)", async () => {
+    const seen = new Map();
+    const fetchImpl = async (url, init) => {
+      if (init?.method === "GET" && /\/labs\/[^/]+\/submissions$/.test(String(url))) {
+        const k = init.headers.authorization;
+        const n = (seen.get(k) ?? 0) + 1;
+        seen.set(k, n);
+        if (n >= 2) return new Response("{}", { status: 403 }); // pre-run list was call 1
+      }
+      return fetch(url, init);
+    };
+    const report = await run(config(), { ...quiet, fetchImpl });
+    expect(report.reached_final_result).toBe(5);
+    expect(report.duplicates.check_complete).toBe(false);
+    expect(report.duplicates.unverified_students).toBe(5);
+    expect(report.pass).toBe(false);
+    expect(report.fail_reasons.join(" ")).toMatch(/duplicate check incomplete/);
+  });
+
+  it("an interrupt prints a partial report and lists submissions with no final result (W1, S2)", async () => {
+    const controller = new AbortController();
+    let polls = 0;
+    const stuck = async (url, init) => {
+      if (init?.method === "GET" && /\/api\/v1\/submissions\/[^/?]+$/.test(String(url))) {
+        if (++polls === 5) setTimeout(() => controller.abort(), 100); // all 5 accepted and polling
+        return new Response(JSON.stringify({ status: "PENDING" }), { status: 200 });
+      }
+      return fetch(url, init);
+    };
+    const t0 = Date.now();
+    const report = await run(config(), { ...quiet, fetchImpl: stuck, signal: controller.signal });
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(report.interrupted).toBe(true);
+    expect(report.pass).toBe(false);
+    expect(report.sent).toBe(5);
+    expect(report.accepted).toBe(5);
+    expect(report.reached_final_result).toBe(0);
+    expect(report.failed.by_status.no_final_result_by_deadline).toBe(5);
+    expect(report.fail_reasons.join(" ")).toMatch(/interrupted/);
+    expect(report.model.reason).toBe("interrupted");
+  });
+});
+
+describe("load script: sleeps never outlive the deadline (W1)", () => {
+  it("clamps Retry-After and backoff sleeps to the time left and stops at the deadline", async () => {
+    const sleeps = [];
+    let calls = 0;
+    const http = createHttp({
+      baseUrl: "http://x",
+      deadline: Date.now() + 2000,
+      fetchImpl: async () => {
+        calls += 1;
+        return new Response("{}", { status: 429, headers: { "retry-after": "60" } });
+      },
+      sleepFn: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+    const r = await http.request("GET", "/x", { maxAttempts: 3 });
+    expect(r.status).toBe(429);
+    expect(calls).toBe(3);
+    expect(sleeps).toHaveLength(2);
+    for (const ms of sleeps) expect(ms).toBeLessThanOrEqual(2000);
+  });
+
+  it("issues no request once the deadline has passed", async () => {
+    let calls = 0;
+    const http = createHttp({
+      baseUrl: "http://x",
+      deadline: Date.now() - 1,
+      fetchImpl: async () => {
+        calls += 1;
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const r = await http.request("GET", "/x");
+    expect(r.status).toBe("network");
+    expect(calls).toBe(0);
   });
 });
