@@ -1,11 +1,15 @@
 import crypto from "node:crypto";
 import type {
+  AppealStatus,
   CheckerProposalItem,
+  EvidenceLine,
   JudgeResultPayload,
+  JudgeTestCaseVerdict,
   JudgeVerdict,
   TaDecision,
   UserRole,
 } from "@leetkob/contracts";
+import { calculateFinalScore } from "../../domain/grading-rules.js";
 import { selectRandomPassSample } from "../../domain/pass-sampler.js";
 
 export interface AuthPrincipal {
@@ -99,6 +103,13 @@ export interface CheckRunRecordInput {
   latencyMs: number;
 }
 
+export interface SubmissionTestResultSummary {
+  orderIndex: number;
+  verdict: JudgeTestCaseVerdict["verdict"];
+  cpuTimeMs: number;
+  memoryKb: number;
+}
+
 export interface SubmissionRecord {
   id: string;
   labId: string;
@@ -114,6 +125,52 @@ export interface SubmissionRecord {
   judgedAt?: Date | null;
   passedTests?: number;
   totalTests?: number;
+  testResults?: SubmissionTestResultSummary[];
+}
+
+export interface GradeRecord {
+  id: string;
+  labId: string;
+  submissionId: string;
+  studentId: string;
+  finalScore: number;
+  isManualOverride: boolean;
+  overrideReason: string | null;
+  updatedAt: Date;
+}
+
+export interface AppealRecord {
+  id: string;
+  findingId: string;
+  labId: string;
+  submissionId: string;
+  studentId: string;
+  studentEmail?: string | null;
+  studentName?: string | null;
+  constraintCode: string;
+  constraintText: string;
+  deduction: number;
+  evidence: EvidenceLine[];
+  studentReason: string;
+  status: AppealStatus;
+  taResponse: string | null;
+  resolvedById: string | null;
+  resolvedByName: string | null;
+  createdAt: Date;
+  resolvedAt: Date | null;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  actorId: string;
+  actorName?: string | null;
+  action: string;
+  entityType: string;
+  entityId: string;
+  beforeJson: Record<string, unknown> | null;
+  afterJson: Record<string, unknown> | null;
+  reason: string | null;
+  createdAt: Date;
 }
 
 export interface SavedVerdictRecord {
@@ -165,7 +222,45 @@ export interface SubmissionsRepository {
     decidedAt: Date;
   }): Promise<ReviewQueueFindingRecord | null>;
   countPendingReviewItems(labId: string): Promise<number>;
-  markLabPublished(labId: string, publishedAt: Date): Promise<{ alreadyPublished: boolean }>;
+  closeLabEarly(labId: string, actorId: string, closedAt: Date): Promise<LabRecord | null>;
+  markLabPublished(
+    labId: string,
+    publishedAt: Date,
+    actorId?: string,
+  ): Promise<{ alreadyPublished: boolean; publishedAt: Date; gradedCount: number }>;
+  findGradeBySubmissionId(submissionId: string): Promise<GradeRecord | null>;
+  listGradesByLab(labId: string): Promise<GradeRecord[]>;
+  findAppealById(appealId: string): Promise<AppealRecord | null>;
+  findAppealByFindingId(findingId: string): Promise<AppealRecord | null>;
+  listAppealsByLab(labId: string): Promise<AppealRecord[]>;
+  listAppealsBySubmission(submissionId: string): Promise<AppealRecord[]>;
+  createAppeal(input: {
+    findingId: string;
+    studentId: string;
+    studentReason: string;
+    createdAt: Date;
+  }): Promise<AppealRecord>;
+  resolveAppeal(input: {
+    appealId: string;
+    taUserId: string;
+    decision: "ACCEPTED" | "REJECTED";
+    reason: string;
+    resolvedAt: Date;
+  }): Promise<{
+    appeal: AppealRecord;
+    grade: GradeRecord | null;
+    oldScore: number | null;
+    newScore: number | null;
+  } | null>;
+  overrideSubmissionGrade(input: {
+    labId: string;
+    submissionId: string;
+    taUserId: string;
+    finalScore: number;
+    reason: string;
+    overriddenAt: Date;
+  }): Promise<{ grade: GradeRecord; oldScore: number | null } | null>;
+  listAuditLogsForEntity(entityType: string, entityId: string): Promise<AuditLogRecord[]>;
 }
 
 /**
@@ -179,6 +274,10 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
   public readonly verdictWriteCounts = new Map<string, number>();
   public readonly reviewFindings = new Map<string, ReviewQueueFindingRecord>();
   public readonly pendingReviewCounts = new Map<string, number>();
+  public readonly grades = new Map<string, GradeRecord>(); // keyed by submissionId
+  public readonly appeals = new Map<string, AppealRecord>(); // keyed by appealId
+  public readonly auditLogs: AuditLogRecord[] = [];
+  public readonly userDirectory = new Map<string, { fullName: string; email: string }>();
 
   seedLab(lab: LabRecord): void {
     this.labs.set(lab.id, lab);
@@ -186,6 +285,10 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
 
   seedMember(classId: string, userId: string, role: "TA" | "STUDENT"): void {
     this.memberships.add(`${classId}:${userId}:${role}`);
+  }
+
+  seedUserDirectory(userId: string, fullName: string, email: string): void {
+    this.userDirectory.set(userId, { fullName, email });
   }
 
   setPendingReviews(labId: string, count: number): void {
@@ -333,6 +436,15 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
       submission.judgedAt = record.savedAt;
       submission.totalTests = result.testResults.length;
       submission.passedTests = result.testResults.filter((t) => t.verdict === "AC").length;
+      submission.testResults = result.testResults
+        .slice()
+        .sort((a, b) => a.orderIndex - b.orderIndex)
+        .map((t) => ({
+          orderIndex: t.orderIndex,
+          verdict: t.verdict,
+          cpuTimeMs: t.cpuTimeMs,
+          memoryKb: t.memoryKb,
+        }));
     }
 
     return { inserted: true, record };
@@ -470,15 +582,298 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
     return Math.max(pendingFromFindings, manualCount);
   }
 
-  async markLabPublished(labId: string, publishedAt: Date): Promise<{ alreadyPublished: boolean }> {
+  async closeLabEarly(labId: string, actorId: string, closedAt: Date): Promise<LabRecord | null> {
+    const lab = this.labs.get(labId);
+    if (!lab) return null;
+    const oldDueAt = lab.dueAt;
+    const targetDueAt = new Date(closedAt.getTime() - 1000);
+    if (lab.dueAt.getTime() > targetDueAt.getTime()) {
+      lab.dueAt = targetDueAt;
+    }
+    const actor = this.userDirectory.get(actorId);
+    this.auditLogs.push({
+      id: crypto.randomUUID(),
+      actorId,
+      actorName: actor?.fullName ?? null,
+      action: "LAB_CLOSED_EARLY",
+      entityType: "Lab",
+      entityId: labId,
+      beforeJson: { dueAt: oldDueAt.toISOString() },
+      afterJson: { dueAt: lab.dueAt.toISOString() },
+      reason: "TA closed lab submissions early.",
+      createdAt: closedAt,
+    });
+    return lab;
+  }
+
+  private computeSubmissionScore(sub: SubmissionRecord): number {
+    const confirmedDeductions: Array<{ constraintId: string; deduction: number }> = [];
+    for (const f of this.reviewFindings.values()) {
+      if (f.submissionId === sub.id && f.taDecision === "APPROVED_VIOLATION") {
+        confirmedDeductions.push({
+          constraintId: f.constraintCode ?? f.constraintId,
+          deduction: f.deduction ?? 0,
+        });
+      }
+    }
+    return calculateFinalScore({ verdict: sub.verdict, confirmedDeductions });
+  }
+
+  async markLabPublished(
+    labId: string,
+    publishedAt: Date,
+    actorId?: string,
+  ): Promise<{ alreadyPublished: boolean; publishedAt: Date; gradedCount: number }> {
     const lab = this.labs.get(labId);
     if (!lab) {
       throw new Error("Lab not found");
     }
     if (lab.publishedAt !== null) {
-      return { alreadyPublished: true };
+      return { alreadyPublished: true, publishedAt: lab.publishedAt, gradedCount: 0 };
     }
+
+    let gradedCount = 0;
+    for (const sub of this.submissions.values()) {
+      if (sub.labId !== labId || !sub.isCounted) continue;
+      const finalScore = this.computeSubmissionScore(sub);
+      const existing = this.grades.get(sub.id);
+      const record: GradeRecord = {
+        id: existing?.id ?? crypto.randomUUID(),
+        labId,
+        submissionId: sub.id,
+        studentId: sub.studentId,
+        finalScore,
+        isManualOverride: false,
+        overrideReason: null,
+        updatedAt: publishedAt,
+      };
+      this.grades.set(sub.id, record);
+      gradedCount++;
+    }
+
     lab.publishedAt = publishedAt;
-    return { alreadyPublished: false };
+    if (actorId) {
+      const actor = this.userDirectory.get(actorId);
+      this.auditLogs.push({
+        id: crypto.randomUUID(),
+        actorId,
+        actorName: actor?.fullName ?? null,
+        action: "LAB_PUBLISHED",
+        entityType: "Lab",
+        entityId: labId,
+        beforeJson: { publishedAt: null },
+        afterJson: { publishedAt: publishedAt.toISOString(), gradedCount },
+        reason: null,
+        createdAt: publishedAt,
+      });
+    }
+    return { alreadyPublished: false, publishedAt, gradedCount };
+  }
+
+  async findGradeBySubmissionId(submissionId: string): Promise<GradeRecord | null> {
+    return this.grades.get(submissionId) ?? null;
+  }
+
+  async listGradesByLab(labId: string): Promise<GradeRecord[]> {
+    return [...this.grades.values()].filter((g) => g.labId === labId);
+  }
+
+  async findAppealById(appealId: string): Promise<AppealRecord | null> {
+    return this.appeals.get(appealId) ?? null;
+  }
+
+  async findAppealByFindingId(findingId: string): Promise<AppealRecord | null> {
+    for (const a of this.appeals.values()) {
+      if (a.findingId === findingId) return a;
+    }
+    return null;
+  }
+
+  async listAppealsByLab(labId: string): Promise<AppealRecord[]> {
+    return [...this.appeals.values()]
+      .filter((a) => a.labId === labId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  async listAppealsBySubmission(submissionId: string): Promise<AppealRecord[]> {
+    return [...this.appeals.values()]
+      .filter((a) => a.submissionId === submissionId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  async createAppeal(input: {
+    findingId: string;
+    studentId: string;
+    studentReason: string;
+    createdAt: Date;
+  }): Promise<AppealRecord> {
+    const finding = await this.findReviewFindingById(input.findingId);
+    if (!finding) {
+      throw new Error("Finding not found");
+    }
+    const student = this.userDirectory.get(input.studentId);
+    const record: AppealRecord = {
+      id: crypto.randomUUID(),
+      findingId: input.findingId,
+      labId: finding.labId,
+      submissionId: finding.submissionId,
+      studentId: input.studentId,
+      studentEmail: student?.email ?? null,
+      studentName: student?.fullName ?? null,
+      constraintCode: finding.constraintCode ?? finding.constraintId,
+      constraintText: finding.constraintText ?? "",
+      deduction: finding.deduction ?? 0,
+      evidence: finding.evidence,
+      studentReason: input.studentReason,
+      status: "PENDING",
+      taResponse: null,
+      resolvedById: null,
+      resolvedByName: null,
+      createdAt: input.createdAt,
+      resolvedAt: null,
+    };
+    this.appeals.set(record.id, record);
+    this.auditLogs.push({
+      id: crypto.randomUUID(),
+      actorId: input.studentId,
+      actorName: student?.fullName ?? null,
+      action: "APPEAL_CREATED",
+      entityType: "Appeal",
+      entityId: record.id,
+      beforeJson: null,
+      afterJson: {
+        findingId: input.findingId,
+        submissionId: finding.submissionId,
+        constraintCode: record.constraintCode,
+      },
+      reason: input.studentReason,
+      createdAt: input.createdAt,
+    });
+    return record;
+  }
+
+  async resolveAppeal(input: {
+    appealId: string;
+    taUserId: string;
+    decision: "ACCEPTED" | "REJECTED";
+    reason: string;
+    resolvedAt: Date;
+  }): Promise<{
+    appeal: AppealRecord;
+    grade: GradeRecord | null;
+    oldScore: number | null;
+    newScore: number | null;
+  } | null> {
+    const appeal = this.appeals.get(input.appealId);
+    if (!appeal) return null;
+
+    const ta = this.userDirectory.get(input.taUserId);
+    appeal.status = input.decision;
+    appeal.taResponse = input.reason;
+    appeal.resolvedById = input.taUserId;
+    appeal.resolvedByName = ta?.fullName ?? null;
+    appeal.resolvedAt = input.resolvedAt;
+
+    const sub = this.submissions.get(appeal.submissionId);
+    let grade = this.grades.get(appeal.submissionId) ?? null;
+    const oldScore = grade?.finalScore ?? null;
+    let newScore = oldScore;
+
+    if (input.decision === "ACCEPTED") {
+      const finding = await this.findReviewFindingById(appeal.findingId);
+      if (finding) {
+        finding.taDecision = "REJECTED";
+        finding.reviewedById = input.taUserId;
+        finding.reviewedAt = input.resolvedAt;
+      }
+      if (sub) {
+        newScore = this.computeSubmissionScore(sub);
+        grade = {
+          id: grade?.id ?? crypto.randomUUID(),
+          labId: appeal.labId,
+          submissionId: sub.id,
+          studentId: sub.studentId,
+          finalScore: newScore,
+          isManualOverride: false,
+          overrideReason: null,
+          updatedAt: input.resolvedAt,
+        };
+        this.grades.set(sub.id, grade);
+      }
+    }
+
+    this.auditLogs.push({
+      id: crypto.randomUUID(),
+      actorId: input.taUserId,
+      actorName: ta?.fullName ?? null,
+      action: input.decision === "ACCEPTED" ? "APPEAL_ACCEPTED" : "APPEAL_REJECTED",
+      entityType: "Submission",
+      entityId: appeal.submissionId,
+      beforeJson: { appealStatus: "PENDING", finalScore: oldScore },
+      afterJson: {
+        appealId: appeal.id,
+        appealStatus: input.decision,
+        constraintCode: appeal.constraintCode,
+        finalScore: newScore,
+      },
+      reason: input.reason,
+      createdAt: input.resolvedAt,
+    });
+
+    return { appeal, grade, oldScore, newScore };
+  }
+
+  async overrideSubmissionGrade(input: {
+    labId: string;
+    submissionId: string;
+    taUserId: string;
+    finalScore: number;
+    reason: string;
+    overriddenAt: Date;
+  }): Promise<{ grade: GradeRecord; oldScore: number | null } | null> {
+    const sub = this.submissions.get(input.submissionId);
+    if (!sub || sub.labId !== input.labId) return null;
+
+    const existing = this.grades.get(sub.id) ?? null;
+    const oldScore = existing?.finalScore ?? null;
+    const normalizedScore = calculateFinalScore({
+      verdict: sub.verdict,
+      confirmedDeductions: [],
+      manualOverride: { score: input.finalScore, reason: input.reason },
+    });
+
+    const grade: GradeRecord = {
+      id: existing?.id ?? crypto.randomUUID(),
+      labId: input.labId,
+      submissionId: sub.id,
+      studentId: sub.studentId,
+      finalScore: normalizedScore,
+      isManualOverride: true,
+      overrideReason: input.reason,
+      updatedAt: input.overriddenAt,
+    };
+    this.grades.set(sub.id, grade);
+
+    const ta = this.userDirectory.get(input.taUserId);
+    this.auditLogs.push({
+      id: crypto.randomUUID(),
+      actorId: input.taUserId,
+      actorName: ta?.fullName ?? null,
+      action: "GRADE_MANUAL_OVERRIDE",
+      entityType: "Submission",
+      entityId: sub.id,
+      beforeJson: { finalScore: oldScore },
+      afterJson: { finalScore: normalizedScore, isManualOverride: true },
+      reason: input.reason,
+      createdAt: input.overriddenAt,
+    });
+
+    return { grade, oldScore };
+  }
+
+  async listAuditLogsForEntity(entityType: string, entityId: string): Promise<AuditLogRecord[]> {
+    return this.auditLogs
+      .filter((l) => l.entityType === entityType && l.entityId === entityId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   }
 }
