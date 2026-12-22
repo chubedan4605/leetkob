@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { startLiveRefresh } from "../lib/live-refresh.js";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -142,9 +143,11 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
   const [error, setError] = useState<string | null>(null);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
 
-  async function refreshQueue(): Promise<void> {
-    setLoading(true);
-    setError(null);
+  async function refreshQueue(silent = false): Promise<void> {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [queueRes, appealsRes, subsRes] = await Promise.all([
         getReviewQueueApi(lab.id),
@@ -155,15 +158,20 @@ export function TaReviewQueuePanel({ lab, onLabPublished }: TaReviewQueuePanelPr
       setAppeals(appealsRes.appeals);
       setLabSubmissions(subsRes.submissions);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Không thể tải hàng chờ duyệt TA.");
+      if (!silent) {
+        setError(err instanceof ApiError ? err.message : "Không thể tải hàng chờ duyệt TA.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     void refreshQueue();
   }, [lab.id, lab.publishedAt]);
+
+  // New appeals / findings from students appear without a reload.
+  useEffect(() => startLiveRefresh(() => refreshQueue(true)), [lab.id]);
 
   const queueItems = rawItems.map((dto) => toQueueItem(dto, lab));
   const rawById = new Map(rawItems.map((r) => [r.id, r]));

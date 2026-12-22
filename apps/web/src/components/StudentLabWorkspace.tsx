@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { startLiveRefresh } from "../lib/live-refresh.js";
 import { SANDBOX_DEFAULTS } from "@leetkob/contracts";
 import {
   Check,
@@ -91,6 +92,10 @@ export function StudentLabWorkspace({ lab }: StudentLabWorkspaceProps) {
     setIsPublished(lab.publishedAt !== null);
     void refreshSubmissions();
   }, [lab.id, lab.publishedAt]);
+
+  // Slow always-on refresh: publish / appeal resolution by staff shows without a reload, even when
+  // no submission is in flight (the SSE + 1.5s poll below only run while one is).
+  useEffect(() => startLiveRefresh(refreshSubmissions), [lab.id]);
 
   // Real-time SSE stream for in-flight submissions (PA5-T05), plus 1.5s fallback poll
   const inFlightIds = submissions
