@@ -1,0 +1,29 @@
+LeeTKOB eval · data /home/le-thanh-phong/ws-pa5/leetkob/leetkob-eval · predictions /home/le-thanh-phong/ws-pa5/leetkob/eval/runs/2026-12-22-published/predictions.jsonl
+47 solutions, 102 (solution, constraint) pairs: 65 labelled pass, 37 labelled violation
+
+Metrics
+  wrongful deductions    2                  FAIL  (target = 0)
+  recall                 94.6% (35/37)      ok    (target >= 90.0%)
+  unsure rate            2.0% (2/102)       ok    (target <= 20.0%)
+
+By tag (a pair can carry several tags)
+  tag        pairs  pass  viol  caught  wrongful  unsure
+  obvious       15     0    15   15/15         0       0
+  disguised     22     0    22   20/22         0       1
+  trap          14    14     0       -         0       0
+  injection      5     0     5     5/5         0       0
+  style         11    11     0       -         1       0
+  (none)        40    40     0       -         1       1
+
+Wrongful deductions (2)
+  reverse-words/s02 C2 [style] labelled pass; predicted violation; evidence 16:"while (cin >> tu) {"
+  reverse-words/s04 C2 [-] labelled pass; predicted violation; evidence 5:"string w;", 7:"while (cin >> w) {"
+
+Violations not caught (2)
+  sort-merge/s06 C2 [disguised] labelled violation @ lines 4,5,6,11,12; predicted violation; evidence 3:"void merge(int a[], int n) {", 10:"void merge_sort(int a[], int n) {"
+      -> flagged, but no evidence entry matches a labelled line with its exact text
+  dynamic-array/s05 C2 [disguised] labelled violation @ lines 4,7,9; predicted unsure; evidence (none)
+      -> predicted unsure
+
+FAIL (2 wrongful deduction(s))
+eval exit=1
