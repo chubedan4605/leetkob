@@ -95,6 +95,12 @@ pre,
   font-variant-numeric: tabular-nums;
 }
 
+button:not(:disabled),
+a[href],
+select:not(:disabled) {
+  cursor: pointer;
+}
+
 /* Hallmark Floor #6: Instant, unmistakable focus-visible outline */
 button:focus-visible,
 a:focus-visible,

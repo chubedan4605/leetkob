@@ -1,3 +1,5 @@
+import type { VersionResponse } from "@leetkob/contracts";
+
 export interface AuthClassSummary {
   id: string;
   code: string;
@@ -168,6 +170,69 @@ export async function createLabApi(payload: CreateLabRequest): Promise<{ lab: La
   return apiRequest<{ lab: LabDto }>("/labs", { method: "POST", body: payload });
 }
 
+export async function closeLabApi(labId: string): Promise<{ lab: LabDto }> {
+  return apiRequest<{ lab: LabDto }>(`/labs/${labId}/close`, { method: "POST" });
+}
+
+export async function fetchVersionApi(): Promise<VersionResponse | null> {
+  try {
+    const res = await fetch(`${getApiBaseUrl()}/version`, { method: "GET" });
+    if (!res.ok) return null;
+    return (await res.json()) as VersionResponse;
+  } catch {
+    return null;
+  }
+}
+
+export interface SubmissionTestResultDto {
+  orderIndex: number;
+  verdict: "AC" | "WA" | "TLE" | "MLE" | "RE" | "CE";
+  cpuTimeMs: number;
+  memoryKb: number;
+}
+
+export interface AppealDto {
+  id: string;
+  findingId: string;
+  labId?: string;
+  submissionId?: string;
+  studentId?: string;
+  studentEmail?: string | null;
+  studentName?: string | null;
+  constraintCode: string;
+  constraintText?: string;
+  deduction?: number;
+  evidence?: Array<{ line: number; text: string }>;
+  studentReason: string;
+  status: "PENDING" | "ACCEPTED" | "REJECTED";
+  taResponse: string | null;
+  resolvedById: string | null;
+  resolvedByName: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+  currentFinalScore?: number | null;
+}
+
+export interface PublishedDeductionDto {
+  findingId: string;
+  constraintCode: string;
+  constraintText: string;
+  deduction: number;
+  evidence: Array<{ line: number; text: string }>;
+  appeal: AppealDto | null;
+}
+
+export interface GradeAuditEntryDto {
+  id: string;
+  action: string;
+  actorId: string;
+  actorName: string | null;
+  reason: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  createdAt: string;
+}
+
 export interface StudentSubmissionDto {
   submissionId: string;
   labId: string;
@@ -180,6 +245,85 @@ export interface StudentSubmissionDto {
   judgedAt: string | null;
   passedTests: number;
   totalTests: number;
+  testResults?: SubmissionTestResultDto[];
+  finalScore?: number;
+  totalDeduction?: number;
+  isManualOverride?: boolean;
+  overrideReason?: string | null;
+  publishedDeductions?: PublishedDeductionDto[];
+  appeals?: AppealDto[];
+  gradeAuditHistory?: GradeAuditEntryDto[];
+}
+
+export interface SubmissionVerdictEventDto {
+  submissionId: string;
+  overallVerdict: StudentSubmissionDto["status"];
+  compileMessage: string | null;
+  passedTests: number;
+  totalTests: number;
+  judgedAt: string | null;
+  testResults: SubmissionTestResultDto[];
+}
+
+/**
+ * Streams real-time judge verdict updates using fetch() + Authorization Bearer header
+ * (NEVER passes JWT in URL query params — PA5-T05 & Log Hygiene).
+ */
+export async function subscribeSubmissionVerdictStream(
+  submissionId: string,
+  onEvent: (event: SubmissionVerdictEventDto) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${getApiBaseUrl()}/submissions/${submissionId}/events`, {
+    method: "GET",
+    headers: {
+      Accept: "text/event-stream",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() ?? "";
+
+      for (const frame of frames) {
+        const lines = frame.split("\n");
+        let eventName = "";
+        let dataStr = "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice("event:".length).trim();
+          } else if (line.startsWith("data:")) {
+            dataStr += line.slice("data:".length).trim();
+          }
+        }
+        if (eventName === "verdict" && dataStr) {
+          try {
+            onEvent(JSON.parse(dataStr) as SubmissionVerdictEventDto);
+          } catch {
+            // Ignore malformed SSE frame
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export async function listLabSubmissionsApi(
@@ -259,7 +403,68 @@ export async function decideFindingApi(
 export async function publishLabApi(labId: string): Promise<{
   labId: string;
   publishedAt: string;
+  gradedCount?: number;
   idempotentReplay: boolean;
 }> {
   return apiRequest(`/labs/${labId}/publish`, { method: "POST" });
+}
+
+export async function createAppealApi(
+  submissionId: string,
+  payload: { constraintCode: string; reason: string },
+): Promise<{ appeal: AppealDto }> {
+  return apiRequest(`/submissions/${submissionId}/appeals`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function listLabAppealsApi(labId: string): Promise<{
+  labId: string;
+  total: number;
+  pendingCount: number;
+  appeals: AppealDto[];
+}> {
+  return apiRequest(`/labs/${labId}/appeals`);
+}
+
+export async function resolveAppealApi(
+  appealId: string,
+  payload: { decision: "ACCEPTED" | "REJECTED"; reason: string },
+): Promise<{
+  appeal: AppealDto;
+  grade: {
+    submissionId: string;
+    finalScore: number;
+    isManualOverride: boolean;
+    overrideReason: string | null;
+    updatedAt: string;
+  } | null;
+  oldScore: number | null;
+  newScore: number | null;
+}> {
+  return apiRequest(`/appeals/${appealId}/resolve`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function overrideSubmissionGradeApi(
+  labId: string,
+  submissionId: string,
+  payload: { finalScore: number; reason: string },
+): Promise<{
+  grade: {
+    submissionId: string;
+    finalScore: number;
+    isManualOverride: boolean;
+    overrideReason: string | null;
+    updatedAt: string;
+  };
+  oldScore: number | null;
+}> {
+  return apiRequest(`/labs/${labId}/submissions/${submissionId}/grade-override`, {
+    method: "POST",
+    body: payload,
+  });
 }
