@@ -85,10 +85,12 @@ jobs:
   eval-gate:
     name: Eval gate (real model)
     runs-on: ubuntu-latest
-    # One eval at a time across the repository: runs share the model rate limit.
+    # Per ref: parallel PRs no longer queue behind one global group (a third run was cancelled).
+    # A newer push to the same PR supersedes its older run; other events are never cancelled.
+    # Runs still share the model rate limit; the checker retries 429/5xx.
     concurrency:
-      group: eval-gate
-      cancel-in-progress: false
+      group: eval-gate-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       LLM_MIN_INTERVAL_SECONDS: "4.5"
       LLM_TIMEOUT_SECONDS: "15"
