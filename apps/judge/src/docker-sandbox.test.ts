@@ -130,6 +130,22 @@ describe("PA#3 T07 — Hardened Docker Sandbox Configuration (9+1 Controls)", ()
     ).toBe("AC");
   });
 
+  it("classifies exit 137 without OOMKilled flag: below CPU threshold -> MLE, at/above 0.9*cpu -> TLE", () => {
+    const base = {
+      exitCode: 137,
+      oomKilled: false,
+      wallTimeoutExceeded: false,
+      outputLimitExceeded: false,
+      stdout: "",
+      stderr: "",
+      expectedOutput: "ok",
+      cpuTimeLimitSeconds: 2,
+    };
+    // Child of sandbox-run.sh killed by the cgroup OOM killer: Docker may not set OOMKilled.
+    expect(classifyDockerRunOutcome({ ...base, elapsedMs: 400 })).toBe("MLE");
+    expect(classifyDockerRunOutcome({ ...base, elapsedMs: 1800 })).toBe("TLE");
+  });
+
   it("builds valid 512-byte aligned POSIX ustar tar archive for zero-mount stdin streaming", () => {
     const tar = createTarArchive([
       { name: "main", content: Buffer.from("ELF"), mode: 0o700 },
