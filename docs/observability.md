@@ -1,7 +1,7 @@
 # Observability (PA#5 criterion 3)
 
 One submission id finds every log line and one trace, from the HTTP request to the stored findings.
-Telemetry goes to Grafana Cloud over OTLP/HTTP. Logs also always go to stdout as JSON.
+Telemetry goes to Grafana Cloud over OTLP/HTTP (protobuf on the Node side, `http/protobuf` on the checker). Logs also always go to stdout as JSON.
 
 ## What each service emits
 
@@ -83,8 +83,12 @@ submission following an API restart.
 ## Never logged
 
 API keys (`AIza...`, `sk-...`), `Bearer`/`Basic` tokens, `key=`/`password=` values, URLs with credentials, JWTs,
-prompts (`<student_code>` blocks), source code, statements, student ids/names/emails, `Authorization`/`Cookie`
-headers and OTLP headers. Three layers: (1) code never passes prompts or code to a logger or span;
+prompts (`<student_code>` blocks), source code, statements, student ids/emails, `Authorization`/`Cookie`
+headers and OTLP headers. What is guaranteed for personal data: student-id-shaped tokens (8 digits, intake 17-29,
+the pattern `scripts/audit-log-hygiene.mjs` checks) are masked in every free-text string, and fields named
+`studentId`, `studentName`, `fullName`, `email`, `mssv` are masked by key. Names written inside free text cannot be
+detected generically, so they are kept out by construction instead: prompts, source code and user profile fields
+are never passed to a logger, span or exception message. Three layers: (1) code never passes prompts or code to a logger or span;
 (2) key-based masking (`sourceCode`, `prompt`, `authorization`, `password`, `token`, `studentId`, ...) plus
 pino `redact` paths; (3) pattern masking of every message, field and exception text
 (`packages/telemetry/src/redact.ts`, `apps/checker/leetkob_checker/redact.py`). Exception messages are redacted
