@@ -64,6 +64,8 @@ export class PythonSubprocessCheckerClient implements ConstraintCheckerClient {
   async checkAcceptedSubmission(input: CheckerInvocationInput): Promise<CheckerInvocationOutput> {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      PYTHONUTF8: "1",
+      PYTHONIOENCODING: "utf-8",
       ...(this.modelOff ? { MODEL_OFF: "1" } : {}),
     };
 
