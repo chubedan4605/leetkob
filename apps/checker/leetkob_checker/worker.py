@@ -21,10 +21,10 @@ from .schemas import ConstraintSpec
 from .telemetry import (
     context_from_traceparent,
     current_traceparent,
-    init_telemetry,
     record_job_duration,
     record_span_error,
     safe_attrs,
+    safe_init_telemetry,
     start_call_stats,
     tracer,
 )
@@ -260,7 +260,7 @@ def main() -> None:
     import redis as redis_lib
 
     configure_logging()
-    init_telemetry()
+    safe_init_telemetry()
     config = WorkerConfig.from_env()
     client = redis_lib.Redis.from_url(
         os.environ["REDIS_URL"],

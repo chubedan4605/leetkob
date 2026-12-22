@@ -18,8 +18,11 @@ from opentelemetry import context as otel_context
 from opentelemetry import metrics, trace
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
+from .logging_json import _STD, ContextFilter
 from .redact import redact_string, redact_value
 
+_log = logging.getLogger(__name__)
+EXPORT_TIMEOUT_S = 5  # also bounds shutdown/flush at exit
 TRACER_NAME = "leetkob.checker"
 _propagator = TraceContextTextMapPropagator()
 
@@ -37,8 +40,8 @@ def init_telemetry(default_service: str = "leetkob-checker", env: Mapping[str, s
     from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
     from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+    from opentelemetry.sdk.logs import LoggerProvider
+    from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
     from opentelemetry.sdk.resources import Resource
@@ -49,30 +52,48 @@ def init_telemetry(default_service: str = "leetkob-checker", env: Mapping[str, s
     resource = Resource.create({} if named else {"service.name": default_service})
 
     tracer_provider = TracerProvider(resource=resource)
-    tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+    tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(timeout=EXPORT_TIMEOUT_S)))
     trace.set_tracer_provider(tracer_provider)
 
     reader = PeriodicExportingMetricReader(
-        OTLPMetricExporter(), export_interval_millis=int(env.get("OTEL_METRIC_EXPORT_INTERVAL", "15000"))
+        OTLPMetricExporter(timeout=EXPORT_TIMEOUT_S), export_interval_millis=int(env.get("OTEL_METRIC_EXPORT_INTERVAL", "15000"))
     )
     metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=[reader]))
 
     from opentelemetry._logs import set_logger_provider
 
     logger_provider = LoggerProvider(resource=resource)
-    logger_provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter()))
+    logger_provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter(timeout=EXPORT_TIMEOUT_S)))
     set_logger_provider(logger_provider)
-    # The handler sees records after JsonFormatter-free formatting, so redact in a filter first.
-    handler = LoggingHandler(level=logging.NOTSET, logger_provider=logger_provider)
-    handler.addFilter(_RedactFilter())
-    logging.getLogger().addHandler(handler)
+    logging.getLogger().addHandler(build_log_handler(logger_provider))
     return True
+
+
+def build_log_handler(logger_provider: Any) -> logging.Handler:
+    """stdlib logging -> OTLP bridge (LoggingHandler lives in opentelemetry-instrumentation-logging since SDK 1.46)."""
+    from opentelemetry.instrumentation.logging.handler import LoggingHandler
+
+    handler = LoggingHandler(level=logging.NOTSET, logger_provider=logger_provider)
+    handler.addFilter(ContextFilter())  # before redaction so ids become record attributes
+    handler.addFilter(_RedactFilter())
+    return handler
+
+
+def safe_init_telemetry(default_service: str = "leetkob-checker") -> bool:
+    """init_telemetry that can never take the worker down: failure logs a redacted warning and runs without export."""
+    try:
+        return init_telemetry(default_service)
+    except Exception as exc:  # noqa: BLE001 - telemetry is optional
+        _log.warning("telemetry disabled, init failed: %s: %s", type(exc).__name__, redact_string(str(exc))[:200])
+        return False
 
 
 class _RedactFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = redact_string(record.getMessage())
         record.args = None
+        for key in [k for k in record.__dict__ if k not in _STD]:
+            record.__dict__[key] = redact_value({key: record.__dict__[key]})[key]
         if record.exc_info and record.exc_info[1] is not None:
             exc = record.exc_info[1]
             record.msg = f"{record.msg} [{type(exc).__name__}: {redact_string(str(exc))}]"

@@ -31,6 +31,15 @@ def log_context(**fields: str | None) -> Iterator[None]:
         _context.reset(token)
 
 
+class ContextFilter(logging.Filter):
+    """Copies the log_context ids onto the record so every handler (stdout JSON, OTLP) sees them."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        for key, value in _context.get().items():
+            setattr(record, key, value)
+        return True
+
+
 class JsonFormatter(logging.Formatter):
     def __init__(self, service: str = SERVICE) -> None:
         super().__init__()
@@ -64,6 +73,7 @@ def configure_logging(service: str = SERVICE, stream: Any = None) -> logging.Han
     """Root logger -> one JSON line per record on stdout (plus OTLP when telemetry is enabled)."""
     handler = logging.StreamHandler(stream or sys.stdout)
     handler.setFormatter(JsonFormatter(service))
+    handler.addFilter(ContextFilter())
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())

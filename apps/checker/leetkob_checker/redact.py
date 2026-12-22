@@ -36,6 +36,8 @@ _RULES: list[tuple[re.Pattern[str], str]] = [
         ),
         r"\1\2" + REDACTED,
     ),
+    # Student ids (8 digits, intake 17-29); same pattern as scripts/audit-log-hygiene.mjs. Names cannot be detected.
+    (re.compile(r"\b(?:1[7-9]|2[0-9])\d{6}\b"), REDACTED),
     (re.compile(r"\b([a-z][a-z0-9+.-]*://)[^\s/@:]+(?::[^\s/@]*)?@", re.I), r"\1" + REDACTED + "@"),
 ]
 
