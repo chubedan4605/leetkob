@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@leetkob/contracts": "workspace:*",
+    "@leetkob/telemetry": "workspace:*",
     "ioredis": "^5.5.0",
     "zod": "^3.24.2"
   },

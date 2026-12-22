@@ -28,6 +28,7 @@ RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
 
 COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/contracts ./packages/contracts
+COPY packages/telemetry ./packages/telemetry
 COPY apps/judge ./apps/judge
 
 RUN pnpm install --filter @leetkob/judge... && pnpm --filter @leetkob/judge... build

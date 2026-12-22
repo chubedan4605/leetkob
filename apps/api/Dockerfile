@@ -5,14 +5,17 @@ RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/
+COPY packages/telemetry/package.json packages/telemetry/
 COPY apps/api/package.json apps/api/
 
-RUN pnpm install --frozen-lockfile --filter @leetkob/contracts... --filter @leetkob/api...
+RUN pnpm install --frozen-lockfile --filter @leetkob/contracts... --filter @leetkob/telemetry... --filter @leetkob/api...
 
 COPY packages/contracts packages/contracts
+COPY packages/telemetry packages/telemetry
 COPY apps/api apps/api
 
 RUN pnpm --filter @leetkob/contracts build \
+ && pnpm --filter @leetkob/telemetry build \
  && pnpm --filter @leetkob/api db:generate \
  && pnpm --filter @leetkob/api build
 
@@ -24,6 +27,7 @@ RUN apk add --no-cache openssl
 
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/contracts ./packages/contracts
+COPY --from=builder /app/packages/telemetry ./packages/telemetry
 COPY --from=builder /app/apps/api ./apps/api
 
 USER node
