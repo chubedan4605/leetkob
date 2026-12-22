@@ -10,6 +10,8 @@ import {
   type CheckerResultPayload,
   type JudgeResultPayload,
 } from "@leetkob/contracts";
+import type { MetricsRegistry } from "../../common/metrics.js";
+import { resolveOrCreateTraceContext, type OtlpTraceExporter } from "../../common/telemetry.js";
 import type { JudgeQueueTransport } from "../queue/judge-queue.js";
 import type {
   ReviewQueueFindingRecord,
@@ -147,11 +149,19 @@ export function parseCheckerResultMessage(raw: string): CheckerResultPayload {
  * `CheckerJobPayload` (including lab spend & hard cost cap) onto Redis `checker:jobs`.
  * Non-Accepted submissions (`WA`, `TLE`, `MLE`, `RE`, `CE`) NEVER invoke the checker (FAQ-04).
  */
+export interface BridgeLogger {
+  info(obj: Record<string, unknown>, msg: string): void;
+  warn?(obj: Record<string, unknown>, msg: string): void;
+}
+
 export function createAcceptedToRedisCheckerConsumer(deps: {
   judgeTransport: JudgeQueueTransport;
   checkerTransport: CheckerQueueTransport;
   repo: SubmissionsRepository;
   clock?: () => Date;
+  metrics?: MetricsRegistry;
+  tracer?: OtlpTraceExporter;
+  logger?: BridgeLogger;
 }): VerdictResultConsumer {
   const clock = deps.clock ?? (() => new Date());
 
@@ -159,11 +169,42 @@ export function createAcceptedToRedisCheckerConsumer(deps: {
     deps.judgeTransport,
     deps.repo,
     async (result: JudgeResultPayload) => {
+      const startTimeMs = Date.now();
+      const traceCtx = resolveOrCreateTraceContext(result.traceparent);
+      const submission = await deps.repo.findSubmissionById(result.submissionId);
+      deps.metrics?.recordJudgeResult(result, submission?.receivedAt);
+
+      deps.logger?.info(
+        {
+          service: "leetkob-api",
+          submissionId: result.submissionId,
+          labId: result.labId,
+          traceId: traceCtx.traceId,
+          verdict: result.overallVerdict,
+        },
+        "judge.result.persisted",
+      );
+
       if (result.overallVerdict !== "AC") {
+        if (deps.tracer) {
+          void deps.tracer.exportSpan({
+            traceId: traceCtx.traceId,
+            spanId: traceCtx.spanId,
+            parentSpanId: traceCtx.parentSpanId,
+            name: "api.judge_result_ingested",
+            kind: 5,
+            startTimeMs,
+            endTimeMs: Date.now(),
+            attributes: {
+              "submission.id": result.submissionId,
+              "lab.id": result.labId,
+              "judge.verdict": result.overallVerdict,
+            },
+          });
+        }
         return;
       }
 
-      const submission = await deps.repo.findSubmissionById(result.submissionId);
       if (!submission) return;
 
       const lab = await deps.repo.findLabById(result.labId);
@@ -185,10 +226,42 @@ export function createAcceptedToRedisCheckerConsumer(deps: {
         labSpentUsd: lab.spentCostUsd ?? 0,
         labMaxCostUsd: lab.maxCostUsd ?? Number(process.env.LAB_MAX_COST_USD ?? 1.0),
         enqueuedAt: clock().toISOString(),
+        traceparent: traceCtx.traceparent,
       });
 
       await deps.checkerTransport.enqueueCheckerJob(JSON.stringify(job));
+
+      deps.logger?.info(
+        {
+          service: "leetkob-api",
+          submissionId: submission.id,
+          labId: lab.id,
+          jobId: job.jobId,
+          traceId: traceCtx.traceId,
+          constraintCount: job.constraints.length,
+        },
+        "checker.job.enqueued",
+      );
+
+      if (deps.tracer) {
+        void deps.tracer.exportSpan({
+          traceId: traceCtx.traceId,
+          spanId: traceCtx.spanId,
+          parentSpanId: traceCtx.parentSpanId,
+          name: "api.enqueue_checker_job",
+          kind: 4,
+          startTimeMs,
+          endTimeMs: Date.now(),
+          attributes: {
+            "submission.id": submission.id,
+            "lab.id": lab.id,
+            "checker.job_id": job.jobId,
+            "judge.verdict": result.overallVerdict,
+          },
+        });
+      }
     },
+    { invokeOnAllVerdicts: true },
   );
 }
 
@@ -212,6 +285,11 @@ export class CheckerResultConsumer {
     private readonly checkerTransport: CheckerQueueTransport,
     private readonly repo: SubmissionsRepository,
     _randomFn?: () => number,
+    private readonly telemetry?: {
+      metrics?: MetricsRegistry;
+      tracer?: OtlpTraceExporter;
+      logger?: BridgeLogger;
+    },
   ) {
     void _randomFn;
   }
@@ -221,11 +299,17 @@ export class CheckerResultConsumer {
    * match the contract; such a message is moved to the dead list with the error, never dropped.
    */
   async consumeOne(): Promise<ConsumedCheckerEvent | "dead-lettered" | null> {
+    const startTimeMs = Date.now();
     const raw = await this.checkerTransport.popCheckerResult();
     if (!raw) return null;
 
     let payload: CheckerResultPayload;
+    let incomingTraceparent: string | undefined;
     try {
+      const parsedObj = JSON.parse(raw) as Record<string, unknown>;
+      if (typeof parsedObj.traceparent === "string") {
+        incomingTraceparent = parsedObj.traceparent;
+      }
       payload = parseCheckerResultMessage(raw);
     } catch (err) {
       await this.checkerTransport.deadLetterCheckerResult(
@@ -252,6 +336,12 @@ export class CheckerResultConsumer {
       latencyMs: payload.latencyMs ?? 0,
     });
 
+    const labAfterSpend = await this.repo.findLabById(payload.labId);
+    this.telemetry?.metrics?.recordCheckerResult(payload, {
+      labSpentUsd: labAfterSpend?.spentCostUsd,
+      labMaxCostUsd: labAfterSpend?.maxCostUsd,
+    });
+
     const findingsToStore: Array<Omit<ReviewQueueFindingRecord, "id" | "createdAt">> =
       payload.results.map((item: CheckerProposalItem) => {
         // Theo Brief Sec. 3, FAQ-10 & PA#4 Criterion 4:
@@ -271,6 +361,44 @@ export class CheckerResultConsumer {
       });
 
     const savedFindings = await this.repo.saveReviewQueueFindings(findingsToStore);
+
+    const traceCtx = resolveOrCreateTraceContext(incomingTraceparent);
+    const unsureCount = payload.results.filter((r) => r.verdict === "unsure").length;
+    this.telemetry?.logger?.info(
+      {
+        service: "leetkob-api",
+        submissionId: payload.submissionId,
+        labId: payload.labId,
+        jobId: payload.jobId,
+        traceId: traceCtx.traceId,
+        model: payload.model,
+        costUsd: payload.costUsd,
+        findingsCount: savedFindings.length,
+        unsureCount,
+      },
+      "checker.verdicts.stored",
+    );
+
+    if (this.telemetry?.tracer) {
+      void this.telemetry.tracer.exportSpan({
+        traceId: traceCtx.traceId,
+        spanId: traceCtx.spanId,
+        parentSpanId: traceCtx.parentSpanId,
+        name: "api.store_verdicts",
+        kind: 5,
+        startTimeMs,
+        endTimeMs: Date.now(),
+        attributes: {
+          "submission.id": payload.submissionId,
+          "lab.id": payload.labId,
+          "gen_ai.request.model": payload.model,
+          "leetkob.cost_usd": payload.costUsd,
+          "leetkob.findings_count": savedFindings.length,
+          "leetkob.unsure_count": unsureCount,
+        },
+      });
+    }
+
     return { payload, savedFindings };
   }
 

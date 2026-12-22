@@ -16,6 +16,7 @@ export class VerdictResultConsumer {
     private readonly transport: JudgeQueueTransport,
     private readonly repo: SubmissionsRepository,
     private readonly onAccepted?: (result: JudgeResultPayload) => Promise<void>,
+    private readonly options?: { invokeOnAllVerdicts?: boolean },
   ) {}
 
   async consumeOne(): Promise<ConsumedVerdictEvent | null> {
@@ -25,7 +26,11 @@ export class VerdictResultConsumer {
     const result = parseJudgeResultMessage(raw);
     const { inserted } = await this.repo.saveJudgeResultOnce(result);
 
-    if (inserted && result.overallVerdict === "AC" && this.onAccepted) {
+    if (
+      inserted &&
+      this.onAccepted &&
+      (this.options?.invokeOnAllVerdicts || result.overallVerdict === "AC")
+    ) {
       await this.onAccepted(result);
     }
 

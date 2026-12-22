@@ -1,6 +1,8 @@
 import { PrismaClient } from "@prisma/client";
 import { Redis } from "ioredis";
 import { buildApp } from "./app.js";
+import { MetricsRegistry, refreshRedisQueueMetrics } from "./common/metrics.js";
+import { OtlpTraceExporter } from "./common/telemetry.js";
 import { PrismaAuthRepository } from "./modules/auth/auth.repository.js";
 import { createAcceptedToReviewConsumer } from "./modules/integration/accepted-to-review-pipeline.js";
 import { PythonSubprocessCheckerClient } from "./modules/integration/checker-client.js";
@@ -27,11 +29,26 @@ async function start(): Promise<void> {
   const judgeTransport = redis ? new RedisJudgeQueueTransport(redis) : undefined;
   const queue = judgeTransport ? new QueueBasedJudgeEnqueuer(judgeTransport) : undefined;
 
+  const metrics = new MetricsRegistry();
+  const tracer = new OtlpTraceExporter({ serviceName: "leetkob-api" });
+  const checkerKeys = resolveCheckerQueueKeys();
+
   const app = await buildApp({
     logger: true,
     authRepo,
     repo,
     queue,
+    metrics,
+    tracer,
+    onMetricsScrape: redis
+      ? async () => {
+          try {
+            await refreshRedisQueueMetrics(redis, metrics, checkerKeys);
+          } catch {
+            // Keep /metrics available even if Redis briefly blips
+          }
+        }
+      : undefined,
   });
 
   // Start background consumers when both DB and Redis are wired:
@@ -39,7 +56,6 @@ async function start(): Promise<void> {
   // 2) Drain `checker:results` -> persist `CheckRun` (cost cap tracking) + `Finding` for TA Review Queue
   let pollTimer: NodeJS.Timeout | undefined;
   if (redis && judgeTransport && repo) {
-    const checkerKeys = resolveCheckerQueueKeys();
     const checkerTransport = new RedisCheckerQueueTransport(redis, checkerKeys);
 
     const judgeConsumer =
@@ -53,9 +69,16 @@ async function start(): Promise<void> {
             judgeTransport,
             checkerTransport,
             repo,
+            metrics,
+            tracer,
+            logger: app.log,
           });
 
-    const checkerResultConsumer = new CheckerResultConsumer(checkerTransport, repo);
+    const checkerResultConsumer = new CheckerResultConsumer(checkerTransport, repo, undefined, {
+      metrics,
+      tracer,
+      logger: app.log,
+    });
 
     let polling = false;
     pollTimer = setInterval(() => {
@@ -65,6 +88,7 @@ async function start(): Promise<void> {
         try {
           await judgeConsumer.drainAll();
           await checkerResultConsumer.drainAll();
+          await refreshRedisQueueMetrics(redis, metrics, checkerKeys);
         } catch (err) {
           app.log.error({ err }, "[leetkob-api] Background queue consumer error");
         } finally {
@@ -74,7 +98,7 @@ async function start(): Promise<void> {
     }, 300);
 
     app.log.info(
-      { checkerMode, checkerKeys },
+      { checkerMode, checkerKeys, otlpEnabled: tracer.enabled },
       "[leetkob-api] Background Judge & Checker Redis consumers started.",
     );
   }

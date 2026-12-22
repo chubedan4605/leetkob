@@ -10,6 +10,7 @@ import {
 } from "@leetkob/contracts";
 import { authenticateRequest } from "../../common/auth.js";
 import { ProblemError } from "../../common/problem-error.js";
+import { resolveOrCreateTraceContext, type OtlpTraceExporter } from "../../common/telemetry.js";
 import { calculateFinalScore } from "../../domain/grading-rules.js";
 import type {
   AppealRecord,
@@ -129,6 +130,7 @@ export function registerSubmissionRoutes(
     passSampleRng?: () => number;
     ssePollIntervalMs?: number;
     sseMaxDurationMs?: number;
+    tracer?: OtlpTraceExporter;
   },
 ): void {
   const authOpts = () => ({ jwtSecret: deps.jwtSecret, now: deps.clock() });
@@ -138,7 +140,13 @@ export function registerSubmissionRoutes(
    * Contract: docs/contract/post-lab-submissions.md (PA#2 Feature I3, D1, FAQ-01..05)
    */
   app.post("/api/v1/labs/:labId/submissions", async (request, reply) => {
+    const startTimeMs = Date.now();
     const receivedAt = deps.clock();
+    const incomingTp =
+      typeof request.headers.traceparent === "string" ? request.headers.traceparent : undefined;
+    const traceCtx = resolveOrCreateTraceContext(incomingTp);
+    reply.header("traceparent", traceCtx.traceparent);
+
     const principal = authenticateRequest(request.headers.authorization, authOpts());
     const { labId } = LabIdParamsSchema.parse(request.params);
     const idempotencyKey = IdempotencyHeaderSchema.parse(request.headers["idempotency-key"]);
@@ -258,7 +266,39 @@ export function registerSubmissionRoutes(
       cpuTimeLimitSeconds: lab.cpuTimeLimitSeconds,
       memoryLimitMb: lab.memoryLimitMb,
       testCases: lab.testCases ?? [],
+      traceparent: traceCtx.traceparent,
+      enqueuedAt: receivedAt.toISOString(),
     });
+
+    request.log.info(
+      {
+        service: "leetkob-api",
+        submissionId: created.id,
+        labId: created.labId,
+        traceId: traceCtx.traceId,
+        codeByteLength,
+        status: created.verdict,
+      },
+      "submission.enqueued",
+    );
+
+    if (deps.tracer) {
+      void deps.tracer.exportSpan({
+        traceId: traceCtx.traceId,
+        spanId: traceCtx.spanId,
+        parentSpanId: traceCtx.parentSpanId,
+        name: "api.submit_submission",
+        kind: 2,
+        startTimeMs,
+        endTimeMs: Date.now(),
+        attributes: {
+          "submission.id": created.id,
+          "lab.id": created.labId,
+          "http.status_code": 201,
+          "submission.bytes": codeByteLength,
+        },
+      });
+    }
 
     const responsePayload: SubmissionResponse = {
       submissionId: created.id,

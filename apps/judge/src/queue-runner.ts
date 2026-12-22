@@ -1,6 +1,6 @@
 import type { Redis } from "ioredis";
 import { JudgeJobPayloadSchema, QUEUE_KEYS, type JudgeResultPayload } from "@leetkob/contracts";
-import { processJudgeJob, type SandboxExecutor } from "./worker.js";
+import { processJudgeJob, type ProcessJudgeJobOptions, type SandboxExecutor } from "./worker.js";
 
 /**
  * Durable Queue Client consumed by the standalone Judge Worker process (PA#3 T05 & T06).
@@ -104,6 +104,7 @@ export class JudgeQueueRunner {
     private readonly queue: WorkerQueueClient,
     private readonly executor: SandboxExecutor,
     private readonly completedSubmissionIds: Set<string> = new Set(),
+    private readonly telemetryOpts: ProcessJudgeJobOptions = {},
   ) {}
 
   /**
@@ -138,7 +139,7 @@ export class JudgeQueueRunner {
       return true;
     }
 
-    const result = await processJudgeJob(parsed, this.executor);
+    const result = await processJudgeJob(parsed, this.executor, this.telemetryOpts);
     await this.queue.publishResult(result);
     this.completedSubmissionIds.add(parsed.submissionId);
     await this.queue.ackJob(raw);
