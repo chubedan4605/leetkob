@@ -58,6 +58,9 @@ main() {
   # Host judge worker (systemd leetkob-judge runs apps/judge/dist/worker.js, not a container).
   pnpm install --frozen-lockfile --filter "@leetkob/judge..." </dev/null
   pnpm --filter @leetkob/contracts build </dev/null
+  if [ -d "$ROOT/packages/telemetry" ]; then
+    pnpm --filter @leetkob/telemetry build </dev/null
+  fi
   pnpm --filter @leetkob/judge build </dev/null
   sudo systemctl restart leetkob-judge </dev/null
 
