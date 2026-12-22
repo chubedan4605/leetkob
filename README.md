@@ -85,6 +85,7 @@ pnpm test
 apps/checker/.venv/bin/python -m pytest apps/checker/tests -v
 
 # 3. Kiểm tra dataset biên dịch & labels hợp lệ
+bash scripts/check-dev-set.sh leetkob-eval
 bash scripts/check-dev-set.sh apps/checker/dev_set
 bash scripts/check-dev-set.sh eval/custom_cases
 
@@ -120,6 +121,21 @@ Container `leetkob-checker` chỉ gửi request HTTPS (`v1beta`) tới đúng du
   - `LLM_TRANSIENT_RETRIES=3`
   - `LLM_RETRY_BASE_SECONDS=5`
   - `LAB_MAX_COST_USD=1.00`
+
+### Bộ dev set đã công bố (`leetkob-eval/`) và `eval.mjs` gốc
+
+Bộ dev set của môn nằm nguyên vẹn ở `leetkob-eval/` (không sửa byte nào); checker đọc đúng định dạng đã công bố (`constraints.json` dùng trường `text`; vẫn nhận `description` của bộ team). CI gate chính chạy trên bộ này với `eval.mjs` đã công bố:
+
+```bash
+MODEL_OFF=1 apps/checker/.venv/bin/leetkob-check --dataset leetkob-eval --output out/published-model-off.jsonl
+node leetkob-eval/eval.mjs --data leetkob-eval --predictions out/published-model-off.jsonl --json out/published-summary.json
+```
+
+Mã thoát của `eval.mjs`: `0` đạt, `1` rớt ngưỡng, `2` đầu vào không hợp lệ.
+
+### Nhật ký từng lần gọi mô hình (`--call-log`)
+
+`leetkob-check --call-log <file.jsonl>` (hoặc biến môi trường `CHECKER_CALL_LOG`) ghi mỗi dòng JSON cho **mỗi lần thử** gọi provider, kể cả retry: `ts` (UTC), `solution`, `constraints`, `model`, `request_id`, `input_tokens`, `output_tokens`, `cost_usd`, `latency_ms`, `outcome` (`ok` | `invalid_schema` | `timeout` | `provider_error`) và với `provider_error` thêm `http_code`/`http_status`. File không chứa prompt, mã nguồn, nội dung lỗi hay key. CI truyền `--call-log` cho mọi lần chạy mô hình thật và tải file lên artifact.
 
 ### Build & Run Checker Image
 

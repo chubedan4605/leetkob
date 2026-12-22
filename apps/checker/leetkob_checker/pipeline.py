@@ -9,6 +9,7 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError
 
 from pydantic import ValidationError
 
+from .call_log import CallLog
 from .guardrails import verify_and_guardrail_llm_output
 from .hard_rules import check_forbidden_constraint, is_forbidden_list_constraint
 from .llm_provider import SemanticLLMProvider
@@ -45,7 +46,10 @@ def _unsure_findings(
 
 
 def _call_provider_bounded(
-    provider: SemanticLLMProvider, timeout_seconds: float, **call_kwargs
+    provider: SemanticLLMProvider,
+    timeout_seconds: float,
+    timing: dict[str, int] | None = None,
+    **call_kwargs,
 ) -> tuple[str, float]:
     # No `with` block: its exit would wait for a hung call. The abandoned thread is
     # bounded by the provider's own HTTP timeout.
@@ -54,6 +58,7 @@ def _call_provider_bounded(
     if callable(throttle):
         throttle()
     executor = ThreadPoolExecutor(max_workers=1)
+    started = time.monotonic()
     try:
         future = executor.submit(
             provider.evaluate_semantic_constraints,
@@ -62,11 +67,17 @@ def _call_provider_bounded(
         )
         return future.result(timeout=timeout_seconds)
     finally:
+        if timing is not None:
+            timing["ms"] = int((time.monotonic() - started) * 1000)
         executor.shutdown(wait=False, cancel_futures=True)
 
 
 def _call_with_transient_retry(
-    provider: SemanticLLMProvider, timeout_seconds: float, **call_kwargs
+    provider: SemanticLLMProvider,
+    timeout_seconds: float,
+    timing: dict[str, int] | None = None,
+    on_failure: Callable[[str, BaseException], None] | None = None,
+    **call_kwargs,
 ) -> tuple[str, float]:
     """Retry transient provider errors with exponential backoff; every attempt is throttled and
     timed by `_call_provider_bounded`. Timeouts and non-transient errors propagate at once."""
@@ -76,10 +87,14 @@ def _call_with_transient_retry(
     while True:
         attempt += 1
         try:
-            return _call_provider_bounded(provider, timeout_seconds, **call_kwargs)
-        except FuturesTimeoutError:
+            return _call_provider_bounded(provider, timeout_seconds, timing, **call_kwargs)
+        except FuturesTimeoutError as exc:
+            if on_failure:
+                on_failure("timeout", exc)
             raise
         except Exception as exc:
+            if on_failure:
+                on_failure("provider_error", exc)
             code = getattr(exc, "code", None)
             transient = isinstance(code, int) and code in TRANSIENT_CODES
             will_retry = transient and attempt <= max_retries
@@ -106,6 +121,8 @@ def _run_semantic_stage(
     sanitized_code: str,
     original_lines: list[str],
     timeout_seconds: float,
+    call_log: CallLog | None = None,
+    solution: str = "",
 ) -> tuple[dict[str, CheckedFinding], float]:
     incurred_cost_usd = 0.0
     try:
@@ -113,13 +130,31 @@ def _run_semantic_stage(
     except Exception as exc:
         return _provider_error(semantic_constraints, exc), incurred_cost_usd
 
+    timing: dict[str, int] = {}
+    ids = [c.id for c in semantic_constraints]
+
+    def log(outcome: str, *, reply=None, error: BaseException | None = None) -> None:
+        if call_log is not None:
+            call_log.record(
+                solution=solution,
+                constraints=ids,
+                outcome=outcome,
+                latency_ms=timing.get("ms", 0),
+                model=getattr(provider, "model_name", None),
+                meta=getattr(reply, "meta", None),
+                cost_usd=reply[1] if reply is not None else None,
+                error=error,
+            )
+
     parsed_batch: LLMBatchResponse | None = None
     # Retry at most 1 time on schema validation failure (Proposal 2.2)
     for _attempt in range(2):
         try:
-            raw_json, call_cost = _call_with_transient_retry(
+            reply = _call_with_transient_retry(
                 provider,
                 timeout_seconds,
+                timing,
+                lambda outcome, exc: log(outcome, error=exc),
                 statement_md=statement_md,
                 constraints=semantic_constraints,
                 sanitized_code=sanitized_code,
@@ -137,11 +172,14 @@ def _run_semantic_stage(
         except Exception as exc:
             return _provider_error(semantic_constraints, exc), incurred_cost_usd
 
+        raw_json, call_cost = reply
         incurred_cost_usd += call_cost
         try:
             parsed_batch = LLMBatchResponse.model_validate_json(raw_json)
+            log("ok", reply=reply)
             break
         except ValidationError:
+            log("invalid_schema", reply=reply)
             continue
 
     if parsed_batch is None:
@@ -180,6 +218,8 @@ def check_submission_constraints(
     timeout_seconds: float = 15.0,
     lab_spent_usd: float = 0.0,
     lab_max_cost_usd: float = 1.0,
+    call_log: CallLog | None = None,
+    solution: str = "",
 ) -> tuple[list[CheckedFinding], float]:
     """
     Full 4-stage LeeTKOB Constraint Checker Pipeline (Proposal Section 2.2):
@@ -235,6 +275,8 @@ def check_submission_constraints(
                 sanitized_code,
                 original_lines,
                 timeout_seconds,
+                call_log,
+                solution,
             )
             findings_by_id.update(semantic_findings)
 
