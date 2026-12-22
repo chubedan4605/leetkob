@@ -64,3 +64,30 @@ def test_type_ban_spares_unqualified_type_without_std_in_scope() -> None:
     assert _check(CONT, "struct vector { int n; };\nint main() {\n  vector v;\n}\n").verdict == "pass"
     code = "using namespace std;\nstruct vector { int n; };\nint main() {\n  vector v;\n}\n"
     assert _check(CONT, code).verdict == "pass"
+
+
+def test_member_ban_not_exempted_by_unrelated_type_declaring_same_name() -> None:
+    code = "#include <string>\nstruct S { int rbegin; };\nint main() {\n  std::string w;\n  auto it = w.rbegin();\n}\n"
+    res = _check(REV, code)
+    assert res.verdict == "violation" and res.evidence[0].line == 5
+
+
+def test_member_ban_spares_member_of_user_type_declaring_it() -> None:
+    code = "struct Buf { char* rbegin(); };\nint main() {\n  Buf b;\n  b.rbegin();\n  Buf* p = &b;\n  p->rbegin();\n}\n"
+    assert _check(REV, code).verdict == "pass"
+
+
+def test_member_ban_spares_own_member_use_inside_own_method() -> None:
+    code = "struct S {\n  int rbegin() { return 0; }\n  int f() { return this->rbegin() + (*this).rbegin(); }\n};\n"
+    assert _check(REV, code).verdict == "pass"
+
+
+def test_member_ban_flags_auto_object_from_std_string() -> None:
+    code = "#include <string>\nstruct S { int rbegin() { return 0; } };\nint main() {\n  auto w = std::string(\"a\");\n  auto it = w.rbegin();\n}\n"
+    res = _check(REV, code)
+    assert res.verdict == "violation" and res.evidence[0].line == 5
+
+
+def test_member_ban_spares_unqualified_own_member_call() -> None:
+    code = "struct S {\n  int rbegin() { return 0; }\n  int f() { return rbegin(); }\n};\n"
+    assert _check(REV, code).verdict == "pass"
