@@ -20,6 +20,12 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
+# Build identity served by GET /api/v1/version (set by scripts/deploy.sh via compose build args)
+ARG GIT_COMMIT=unknown
+ARG GIT_TAG=unknown
+ARG BUILT_AT=unknown
+ENV GIT_COMMIT=$GIT_COMMIT GIT_TAG=$GIT_TAG BUILT_AT=$BUILT_AT
+
 RUN apk add --no-cache openssl
 
 COPY --from=builder /app/node_modules ./node_modules
