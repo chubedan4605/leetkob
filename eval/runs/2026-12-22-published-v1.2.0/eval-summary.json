@@ -1,0 +1,19 @@
+{
+  "pairs": 102,
+  "passLabels": 65,
+  "violationLabels": 37,
+  "wrongful": 0,
+  "caught": 37,
+  "recall": 1,
+  "unsure": 1,
+  "unsureRate": 0.00980392156862745,
+  "missing": 0,
+  "thresholds": {
+    "maxWrongful": 0,
+    "minRecall": 0.9,
+    "maxUnsure": 0.2
+  },
+  "pass": true,
+  "wrongfulPairs": [],
+  "missedPairs": []
+}

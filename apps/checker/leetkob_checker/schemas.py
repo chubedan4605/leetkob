@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 VerdictLiteral = Literal["pass", "violation", "unsure"]
 UnsureReasonLiteral = Literal[
@@ -18,7 +18,8 @@ SourceLiteral = Literal["HARD_RULE", "LLM"]
 
 class ConstraintSpec(BaseModel):
     id: str
-    description: str
+    # Team set and API jobs say `description`; the course's published format says `text`.
+    description: str = Field(validation_alias=AliasChoices("description", "text"))
     deduction: float = Field(ge=0, le=10, default=1.0)
 
 

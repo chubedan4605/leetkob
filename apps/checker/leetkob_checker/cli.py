@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import PROMPT_VERSION
+from .call_log import CallLog
 from .llm_provider import GeminiProvider, SemanticLLMProvider
 from .pipeline import check_submission_constraints
 from .schemas import ConstraintSpec, EvalPredictionRow
@@ -38,10 +39,17 @@ class _CountingProvider:
         return getattr(self._inner, name)
 
 
+def load_constraints(path: Path) -> list[ConstraintSpec]:
+    """Reads a problem's constraints.json (`text` as published, or `description`)."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return [ConstraintSpec.model_validate(item) for item in raw]
+
+
 def run_dataset_cli(
     dataset_dir: Path,
     output_path: Path,
     provider_factory: Callable[[], SemanticLLMProvider] = GeminiProvider,
+    call_log_path: Path | None = None,
 ) -> int:
     """
     Reads ONLY `problems/<prob>/statement.md`, `problems/<prob>/constraints.json`,
@@ -53,6 +61,7 @@ def run_dataset_cli(
     timeout_seconds = float(os.environ.get("LLM_TIMEOUT_SECONDS", "15"))
     lab_max_cost_usd = float(os.environ.get("LAB_MAX_COST_USD", "1.0"))
 
+    call_log = CallLog(call_log_path) if call_log_path else None
     model_calls: list[int] = []
     provider_errors: Counter[str] = Counter()
 
@@ -65,8 +74,7 @@ def run_dataset_cli(
     for prob_dir in sorted(p for p in problems_root.iterdir() if p.is_dir()):
         problem_id = prob_dir.name
         statement_md = (prob_dir / "statement.md").read_text(encoding="utf-8")
-        raw_constraints = json.loads((prob_dir / "constraints.json").read_text(encoding="utf-8"))
-        constraints = [ConstraintSpec.model_validate(item) for item in raw_constraints]
+        constraints = load_constraints(prob_dir / "constraints.json")
 
         sol_dir = solutions_root / problem_id
         if not sol_dir.exists():
@@ -83,6 +91,8 @@ def run_dataset_cli(
                 timeout_seconds=timeout_seconds,
                 lab_spent_usd=spent_usd,
                 lab_max_cost_usd=lab_max_cost_usd,
+                call_log=call_log,
+                solution=solution_key,
             )
             spent_usd += cost
             for f in findings:
@@ -165,6 +175,12 @@ def main() -> None:
         help="Read single submission JSON from stdin and emit CheckedFinding JSON to stdout (T17)",
     )
     parser.add_argument(
+        "--call-log",
+        type=Path,
+        default=os.environ.get("CHECKER_CALL_LOG") or None,
+        help="Write one JSON line per model call attempt (no prompts, code or keys); env CHECKER_CALL_LOG",
+    )
+    parser.add_argument(
         "--provider",
         default="gemini",
         help="Optional provider selector kept for backward compatibility (MODEL_OFF=1 disables LLM)",
@@ -184,7 +200,7 @@ def main() -> None:
     if not args.dataset or not args.output:
         parser.error("--dataset and --output are required unless --check-one-stdin is passed")
 
-    count = run_dataset_cli(args.dataset, args.output)
+    count = run_dataset_cli(args.dataset, args.output, call_log_path=args.call_log)
     print(f"[leetkob-checker] Wrote {count} predictions to {args.output}")
     sys.stdout.flush()
     sys.stderr.flush()

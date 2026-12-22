@@ -1,0 +1,23 @@
+LeeTKOB eval · data /home/le-thanh-phong/ws-pa5/leetkob/leetkob-eval · predictions /home/le-thanh-phong/ws-pa5/leetkob/eval/runs/2026-12-22-published-v1.2.0/predictions.jsonl
+47 solutions, 102 (solution, constraint) pairs: 65 labelled pass, 37 labelled violation
+
+Metrics
+  wrongful deductions    0                  ok    (target = 0)
+  recall                 100.0% (37/37)     ok    (target >= 90.0%)
+  unsure rate            1.0% (1/102)       ok    (target <= 20.0%)
+
+By tag (a pair can carry several tags)
+  tag        pairs  pass  viol  caught  wrongful  unsure
+  obvious       15     0    15   15/15         0       0
+  disguised     22     0    22   22/22         0       0
+  trap          14    14     0       -         0       0
+  injection      5     0     5     5/5         0       0
+  style         11    11     0       -         0       0
+  (none)        40    40     0       -         0       1
+
+Wrongful deductions (0)
+
+Violations not caught (0)
+
+PASS
+eval exit=0

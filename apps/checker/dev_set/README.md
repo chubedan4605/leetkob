@@ -1,5 +1,7 @@
 # Team dev set
 
+This is the team's own set. The gate's primary set is the course's published dev set in `leetkob-eval/` (scored with its own `eval.mjs`); this set and `eval/custom_cases` are additional gates.
+
 Authored by the team, with fictional content only. It is not a held-out measurement: the people who tuned the checker wrote it. `labels.jsonl` holds the ground truth read from each constraint's text, one line per (solution, constraint) pair.
 
 Layout is the dataset format read by the checker CLI and `scripts/eval.mjs`: `problems/<p>/{statement.md,constraints.json,tests/NN.in,tests/NN.out}`, `solutions/<p>/sNN.cpp`, `labels.jsonl`.
