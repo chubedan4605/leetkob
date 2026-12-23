@@ -1,0 +1,89 @@
+{
+  "pass": true,
+  "interrupted": false,
+  "fail_reasons": [],
+  "run": {
+    "base_url": "https://54-206-212-108.sslip.io",
+    "lab_id": "041c5eb8-918e-4d6e-bf25-7774a691a996",
+    "lab_created_by_script": true,
+    "started_at": "2026-12-23T12:55:59.189Z",
+    "finished_at": "2026-12-23T13:07:42.462Z",
+    "duration_seconds": 703.3,
+    "timeout_seconds": 780,
+    "timed_out": false
+  },
+  "students": {
+    "requested": 80,
+    "logged_in": 80,
+    "login_failed": 0
+  },
+  "sent": 80,
+  "accepted": 80,
+  "idempotent_replays": 0,
+  "retries_by_status": {},
+  "failed": {
+    "total": 0,
+    "by_status": {}
+  },
+  "server_errors": {
+    "total": 0,
+    "by_status": {},
+    "by_phase": {}
+  },
+  "poll_errors": {
+    "total": 0,
+    "by_status": {}
+  },
+  "send_spread_ms": 24,
+  "duplicates": {
+    "duplicate_submissions": 0,
+    "students": [],
+    "acknowledged_but_not_listed": 0,
+    "unverified_students": 0,
+    "check_complete": true
+  },
+  "reached_final_result": 80,
+  "verdicts": {
+    "AC": 80
+  },
+  "send_window_ms": {
+    "first_send_to_last_ack": 1663
+  },
+  "submit_to_result": {
+    "client_observed": {
+      "n": 80,
+      "p50_ms": 94852,
+      "p95_ms": 168771,
+      "max_ms": 177934
+    },
+    "server_side_received_to_judged": {
+      "n": 80,
+      "p50_ms": 93302,
+      "p95_ms": 166990,
+      "max_ms": 175987
+    }
+  },
+  "queue_drain_ms": {
+    "judge": 177958,
+    "checker": 696253
+  },
+  "model": {
+    "available": true,
+    "accepted_students_ac": 80,
+    "submissions_with_findings": 80,
+    "submissions_reached_model": 80,
+    "submissions_provider_error": 0,
+    "llm_findings_by_unsure_reason": {},
+    "models": [
+      "gemini-3.1-flash-lite"
+    ],
+    "cost_usd": 0.016628,
+    "cost_usd_per_model_submission": 0.000208,
+    "lab_spent_usd_before": 0,
+    "lab_spent_usd_after": 0.016628,
+    "lab_max_cost_usd": 1,
+    "cost_source": "delta of lab.spentCostUsd (GET /api/v1/labs/:id as TA); the API exposes no per-submission cost"
+  },
+  "errors": [],
+  "warnings": []
+}
