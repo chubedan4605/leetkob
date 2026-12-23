@@ -40,7 +40,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
 
 ## 2. Walkthrough Recording & PO FAQ Decisions (Criterion 2)
 
-- **Walkthrough Video (`≤ 10 min`, recorded AFTER `git tag pa5` & deploy):** `[[FILL: fixed Google Drive link of the walkthrough video, recorded after git tag pa5 and deploy]]`
+- **Walkthrough Video (`≤ 10 min`, recorded AFTER `git tag pa5` & deploy):** <https://drive.google.com/drive/folders/1CD2Ha2Hcpggts_pKDuLRljPcrjGndDkG?usp=sharing>
 - **Appeals & Grade Override API Contract:** [`docs/contract/appeals.md`](./docs/contract/appeals.md)
 - **Automated 6-Step E2E Test Suite:** [`apps/api/src/modules/appeals/appeals.test.ts`](./apps/api/src/modules/appeals/appeals.test.ts)
 - **Real-Time Judge Status:** `GET /api/v1/submissions/:submissionId/events` streams Server-Sent Events (`PENDING -> RUNNING -> AC/WA/TLE/MLE/RE/CE`) over `Authorization: Bearer` fetch stream with `flush_interval -1` in Caddy — no page reload required.
