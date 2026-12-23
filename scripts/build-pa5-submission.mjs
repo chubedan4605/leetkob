@@ -9,7 +9,7 @@
  *   1. `ACCESS.md` MUST exist on disk AND MUST NOT be tracked in git (`git ls-files ACCESS.md` == empty).
  *   2. Zero secret files (`.env`, `marking.env`, `*.pem`, `node_modules`) inside tracked files or zip.
  *   3. `PA5.md` and `SELF_ASSESSMENT_REPORT.md` MUST exist; they, `load/RESULT.md`, `AI-LOG.md` and every
- *      tracked file under `docs/postmortem/` MUST contain zero `[[FILL...]]` / `[FILL_...]` / `[INSERT_...]` markers.
+ *      tracked file under `docs/postmortem/` MUST contain zero `[[FILL` markers (or the old FILL_ / INSERT_ / PENDING_ forms).
  *   4. Verifies `pa5` git tag exists and HEAD == pa5 (`--allow-untagged` skips only this; the zip is then NOT a
  *      valid submission). The dirty-tree check always applies, except with `--dry-run`.
  *
