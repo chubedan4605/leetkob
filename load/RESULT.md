@@ -7,16 +7,16 @@ Usage and pass criteria of the script: [`README.md`](./README.md).
 
 ## Setup
 
-| Item                | Value                                                                                                                                                                               |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Target              | https://54-206-212-108.sslip.io                                                                                                                                                      |
-| Deployed commit     | `b107f58` (`tag: main`, prior to `pa5` tag)                                                                                                                                          |
-| Instance            | EC2 `t3.small`, 2 vCPU, 1.9 GiB RAM, 2 GiB swap                                                                                                                                      |
-| Judge               | host systemd service `leetkob-judge`, `JUDGE_CONCURRENCY=1` in round 1; `JUDGE_CONCURRENCY=3` in round 2 (see "Change after round 1")                                               |
-| Sandbox             | all isolation controls on in both rounds (`--network=none`, non-root, read-only rootfs, no swap, PID limit, stdout cap, source cap); none relaxed for the test                      |
-| Model               | `gemini-3.1-flash-lite` (v1beta), production key                                                                                                                                    |
-| Students            | 80 distinct accounts `loadstudent01..80@leetkob.test`, one submission each, same lab, all first sends within 10 s                                                                   |
-| Run date and window | Round 1: `2026-12-23T12:55:59.189Z` – `2026-12-23T13:07:42.462Z` (`703.3 s`); Round 2: `2026-12-23T13:32:48.862Z` – `2026-12-23T13:37:39.047Z` (`290.2 s`)                           |
+| Item                | Value                                                                                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Target              | https://54-206-212-108.sslip.io                                                                                                                                |
+| Deployed commit     | `b107f58` (`tag: main`, prior to `pa5` tag)                                                                                                                    |
+| Instance            | EC2 `t3.small`, 2 vCPU, 1.9 GiB RAM, 2 GiB swap                                                                                                                |
+| Judge               | host systemd service `leetkob-judge`, `JUDGE_CONCURRENCY=1` in round 1; `JUDGE_CONCURRENCY=3` in round 2 (see "Change after round 1")                          |
+| Sandbox             | all isolation controls on in both rounds (`--network=none`, non-root, read-only rootfs, no swap, PID limit, stdout cap, source cap); none relaxed for the test |
+| Model               | `gemini-3.1-flash-lite` (v1beta), production key                                                                                                               |
+| Students            | 80 distinct accounts `loadstudent01..80@leetkob.test`, one submission each, same lab, all first sends within 10 s                                              |
+| Run date and window | Round 1: `2026-12-23T12:55:59.189Z` – `2026-12-23T13:07:42.462Z` (`703.3 s`); Round 2: `2026-12-23T13:32:48.862Z` – `2026-12-23T13:37:39.047Z` (`290.2 s`)     |
 
 Command (zero host mounts, network only; same as in [`PA5.md`](../PA5.md)):
 
@@ -34,28 +34,28 @@ Raw reports: [`load/runs/round1.json`](./runs/round1.json) (lab `041c5eb8-918e-4
 
 ## Results
 
-| Measure                            | Report field                                    | Round 1 (`JUDGE_CONCURRENCY=1`) | Round 2 (`JUDGE_CONCURRENCY=3`) |
-| ---------------------------------- | ----------------------------------------------- | ------------------------------- | ------------------------------- |
-| Result (PASS/FAIL)                 | `pass`, `fail_reasons`                          | **PASS** (`[]`)                 | **PASS** (`[]`)                 |
-| Students logged in                 | `students.logged_in` / `students.requested`     | `80 / 80`                       | `80 / 80`                       |
-| Sent                               | `sent`                                          | `80`                            | `80`                            |
-| Accepted (2xx + id)                | `accepted`                                      | `80` (`1,663 ms` window)        | `80` (`2,423 ms` window)        |
-| Failed                             | `failed.total`, `failed.by_status`              | `0` (`{}`)                      | `0` (`{}`)                      |
-| Created twice (duplicates)         | `duplicates.duplicate_submissions`              | `0` (`check_complete: true`)    | `0` (`check_complete: true`)    |
-| Reached final judge result         | `reached_final_result`                          | `80`                            | `80`                            |
-| Verdicts                           | `verdicts`                                      | `AC: 80`                        | `AC: 80`                        |
-| Submit to result p50 (ms)          | `submit_to_result.client_observed.p50_ms`       | `94,852`                        | `97,932`                        |
-| Submit to result p95 (ms)          | `submit_to_result.client_observed.p95_ms`       | `168,771`                       | **`149,388` (−11.5%)**          |
-| Submit to result max (ms)          | `submit_to_result.client_observed.max_ms`       | `177,934`                       | **`154,231` (−13.3%)**          |
-| Queue drain, judge (ms)            | `queue_drain_ms.judge`                          | `177,958`                       | **`154,313` (−13.3%)**          |
-| Queue drain, checker (ms)          | `queue_drain_ms.checker`                        | `696,253` (~11.6 min)           | `null` (backlog; see below)     |
-| Reached the model                  | `model.submissions_reached_model`               | `80 / 80` (`0` errors)          | `0` (warning: idle 120 s on backlog) |
-| Model cost (USD)                   | `model.cost_usd`                                | **`$0.016628`** (`$0.000208`/sub) | `$0` (not yet drained in window) |
-| Retries by status                  | `retries_by_status`                             | `{}`                            | `{}`                            |
-| 5xx seen                           | `server_errors`                                 | `0` (`{}`)                      | `0` (`{}`)                      |
-| Transient poll errors              | `poll_errors.total`                             | `0`                             | `0`                             |
-| Send spread (ms)                   | `send_spread_ms`                                | `24`                            | `82`                            |
-| SLO: share of verdicts within 60 s | derived from `submit_to_result.client_observed` | Breached (`p95 = 168.8 s > 60 s`) | Improved (`p95 = 149.4 s > 60 s`) |
+| Measure                            | Report field                                    | Round 1 (`JUDGE_CONCURRENCY=1`)   | Round 2 (`JUDGE_CONCURRENCY=3`)      |
+| ---------------------------------- | ----------------------------------------------- | --------------------------------- | ------------------------------------ |
+| Result (PASS/FAIL)                 | `pass`, `fail_reasons`                          | **PASS** (`[]`)                   | **PASS** (`[]`)                      |
+| Students logged in                 | `students.logged_in` / `students.requested`     | `80 / 80`                         | `80 / 80`                            |
+| Sent                               | `sent`                                          | `80`                              | `80`                                 |
+| Accepted (2xx + id)                | `accepted`                                      | `80` (`1,663 ms` window)          | `80` (`2,423 ms` window)             |
+| Failed                             | `failed.total`, `failed.by_status`              | `0` (`{}`)                        | `0` (`{}`)                           |
+| Created twice (duplicates)         | `duplicates.duplicate_submissions`              | `0` (`check_complete: true`)      | `0` (`check_complete: true`)         |
+| Reached final judge result         | `reached_final_result`                          | `80`                              | `80`                                 |
+| Verdicts                           | `verdicts`                                      | `AC: 80`                          | `AC: 80`                             |
+| Submit to result p50 (ms)          | `submit_to_result.client_observed.p50_ms`       | `94,852`                          | `97,932`                             |
+| Submit to result p95 (ms)          | `submit_to_result.client_observed.p95_ms`       | `168,771`                         | **`149,388` (−11.5%)**               |
+| Submit to result max (ms)          | `submit_to_result.client_observed.max_ms`       | `177,934`                         | **`154,231` (−13.3%)**               |
+| Queue drain, judge (ms)            | `queue_drain_ms.judge`                          | `177,958`                         | **`154,313` (−13.3%)**               |
+| Queue drain, checker (ms)          | `queue_drain_ms.checker`                        | `696,253` (~11.6 min)             | `null` (backlog; see below)          |
+| Reached the model                  | `model.submissions_reached_model`               | `80 / 80` (`0` errors)            | `0` (warning: idle 120 s on backlog) |
+| Model cost (USD)                   | `model.cost_usd`                                | **`$0.016628`** (`$0.000208`/sub) | `$0` (not yet drained in window)     |
+| Retries by status                  | `retries_by_status`                             | `{}`                              | `{}`                                 |
+| 5xx seen                           | `server_errors`                                 | `0` (`{}`)                        | `0` (`{}`)                           |
+| Transient poll errors              | `poll_errors.total`                             | `0`                               | `0`                                  |
+| Send spread (ms)                   | `send_spread_ms`                                | `24`                              | `82`                                 |
+| SLO: share of verdicts within 60 s | derived from `submit_to_result.client_observed` | Breached (`p95 = 168.8 s > 60 s`) | Improved (`p95 = 149.4 s > 60 s`)    |
 
 ## Dashboard during the run
 
