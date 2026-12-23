@@ -105,7 +105,7 @@ Changed: (1) run thật v1.1.0 trên dev set công bố có 2 kết luận sai (
 Rejected: sửa `eval.mjs`/đường dẫn tuyệt đối trong file công bố theo gợi ý Copilot (file phải giữ nguyên byte); tự dựng Loki/Tempo/Prometheus trên EC2 1,9 GB RAM (chọn Grafana Cloud free); PR #22 làm lại version/telemetry/load test song song với main (đóng, không merge, vì tạo bản thứ hai và tên metric khác).
 Mistakes of the assistant, caught: một commit cuốn theo một `git rm` đã stage từ trước (từ đó luôn xem `git diff --cached --stat` trước khi commit); chạy nhiều PR CI model thật song song làm cạn quota ngày của key dùng chung (115× `429 RESOURCE_EXHAUSTED`, recall rơi 56,8% ở run `51002341376`) → chỉ gộp 1 PR tích hợp, chạy lại sau khi quota reset; test zero-leak ban đầu chỉ log chuỗi, không log Error object, nên bỏ sót lỗ (5). Test telemetry của P2 viết sau code, không theo test-first.
 By hand: Master cấp quyền SSH/EC2, key Gemini (GitHub Secret + server), merge PR; đối chiếu SHA-256 `eval.mjs` `c836edd8713521bb…` và `labels.jsonl` `262cda7b0ef5612e…`; kiểm tra hash key trong container (không in key) và 1 lần gọi model 200 OK sau mỗi lần đổi.
-Measured lab cost (từ metric `leetkob_model_cost` / `leetkob_lab_spend_usd` trên Grafana): `[FILL_AFTER_LOAD_TEST: USD + labId + khoảng thời gian]`.
+Measured lab cost (từ metric `leetkob_model_cost` / `leetkob_lab_spend_usd` trên Grafana): `[[FILL: USD + labId + khoảng thời gian]]`.
 
 ---
 
