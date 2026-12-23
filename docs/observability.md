@@ -1,7 +1,9 @@
 # Observability (PA#5 criterion 3)
 
 One submission id finds every log line and one trace, from the HTTP request to the stored findings.
-Telemetry goes to Grafana Cloud over OTLP/HTTP (protobuf on the Node side, `http/protobuf` on the checker). Logs also always go to stdout as JSON.
+Telemetry goes to Grafana Cloud (stack `https://cordialtortilla1354.grafana.net`) over OTLP/HTTP (protobuf on the Node side, `http/protobuf` on the checker). Logs land in Loki, metrics in Mimir (Prometheus), traces in Tempo. Logs also always go to stdout as JSON.
+
+The dashboard, the alert rules and the import script are in [`infra/observability/grafana-cloud/`](../infra/observability/grafana-cloud/README.md) (`dashboard-leetkob-pa5.json`, `alert-rules.yaml`, `import.sh`).
 
 ## What each service emits
 
@@ -64,21 +66,27 @@ Where they go:
    > Each span shows its duration; the model span shows model, tokens and cost.
    > From a log line, the `traceId` field links to the same trace.
 
-## Dashboard panels (Prometheus/Mimir names; confirm exact suffixes in Metrics Explorer)
+## Dashboard panels (Prometheus/Mimir names)
 
-| Panel                         | Query idea                                                                                                                                   |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Request rate, errors          | `sum by (http_route) (rate(http_server_request_duration_seconds_count[5m]))`, filter `http_response_status_code=~"5.."`                      |
-| Queue depth                   | `leetkob_queue_depth` by `queue` (`judge`, `checker`, ...)                                                                                   |
-| Oldest job age                | `leetkob_queue_oldest_age_seconds` by `queue`                                                                                                |
-| Judge time                    | `histogram_quantile(0.95, sum by (le) (rate(leetkob_judge_duration_seconds_bucket[5m])))`                                                    |
-| Model calls, errors, timeouts | `sum by (outcome) (rate(leetkob_model_calls_total[5m]))`                                                                                     |
-| Model latency                 | `histogram_quantile(0.95, sum by (le) (rate(leetkob_model_latency_seconds_bucket[5m])))`                                                     |
-| Share of unsure               | `sum(increase(leetkob_findings_total{verdict="unsure"}[1h])) / sum(increase(leetkob_findings_total[1h]))`                                    |
-| Model spend vs cap            | `leetkob_lab_spend_usd` and `leetkob_lab_cap_usd` by `lab_id`; tokens: `leetkob_model_tokens_total`; cost rate: `leetkob_model_cost_*_total` |
+The imported dashboard `infra/observability/grafana-cloud/dashboard-leetkob-pa5.json` queries these names. Grafana Cloud rewrites OTLP names, so `import.sh list-metrics` prints the names the stack actually holds; compare them before relying on a panel (the README of that folder lists the assumed names).
+
+| Panel                         | Query idea                                                                                                                                                                  |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Request rate, errors          | `sum by (http_route) (rate(http_server_request_duration_seconds_count[5m]))`, filter `http_response_status_code=~"5.."`                                                     |
+| Queue depth                   | `leetkob_queue_depth` by `queue` (`judge`, `checker`, ...)                                                                                                                  |
+| Oldest job age                | `leetkob_queue_oldest_age_seconds` by `queue`                                                                                                                               |
+| Judge time                    | `histogram_quantile(0.95, sum by (le) (rate(leetkob_judge_duration_seconds_bucket[5m])))`                                                                                   |
+| Model calls, errors, timeouts | `sum by (outcome) (rate(leetkob_model_calls_total[5m]))`                                                                                                                    |
+| Model latency                 | `histogram_quantile(0.95, sum by (le) (rate(leetkob_model_latency_seconds_bucket[5m])))`                                                                                    |
+| Share of unsure               | `sum(increase(leetkob_findings_total{verdict="unsure"}[1h])) / sum(increase(leetkob_findings_total[1h]))`                                                                   |
+| Model spend vs cap            | `leetkob_lab_spend_usd` and `leetkob_lab_cap_usd` by `lab_id`; cumulative cost: `leetkob_model_cost_USD_total`; tokens (not on the dashboard): `leetkob_model_tokens_total` |
 
 `leetkob.lab.spend_usd` is filled when the API stores a checker result, so a lab appears after its first checked
 submission following an API restart.
+
+## Alerts
+
+`infra/observability/grafana-cloud/alert-rules.yaml` defines `SLO: judge oldest job age > 60s`, `Model errors high` and `Judge p95 > 60s`. How to import them and how to make the SLO alert fire on purpose: the README in the same folder.
 
 ## Never logged
 

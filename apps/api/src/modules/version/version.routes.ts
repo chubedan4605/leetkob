@@ -10,7 +10,8 @@ function fromEnv(name: string): string {
 
 // Values are baked into the image at build time (apps/api/Dockerfile ARG -> ENV).
 export function registerVersionRoutes(app: FastifyInstance): void {
-  app.get("/api/v1/version", async (): Promise<VersionResponse> => {
+  app.get("/api/v1/version", async (_req, reply): Promise<VersionResponse> => {
+    reply.header("cache-control", "no-store");
     const commit = fromEnv("GIT_COMMIT");
     return {
       service: "leetkob-api",
