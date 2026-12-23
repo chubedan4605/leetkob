@@ -20,6 +20,7 @@ describe("PA#5 Criterion 1 — GET /api/v1/version", () => {
     const app = await buildApp();
     const res = await app.inject({ method: "GET", url: "/api/v1/version" });
     expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
     const body = VersionResponseSchema.parse(res.json());
     expect(body).toEqual({
       service: "leetkob-api",

@@ -5,6 +5,7 @@
 Public (no `Authorization` header). Reports which build is running, so a release can be matched to a git commit.
 
 - **Source of values:** build args `GIT_COMMIT`, `GIT_TAG`, `BUILT_AT` baked into the API image (`apps/api/Dockerfile`, set by `scripts/deploy.sh`). Any value not baked in is `"unknown"`.
+- **Headers:** `Cache-Control: no-store`, so a release check never reads a cached build.
 - **Response (`200`, `VersionResponseSchema` in `packages/contracts`):**
 
 ```json
