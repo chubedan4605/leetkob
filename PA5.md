@@ -34,7 +34,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
   ssh -i <key.pem> ubuntu@15.134.132.92 'cd /home/ubuntu/leetkob && scripts/rollback.sh'
   ```
   Reads `.deploy/previous` (or any SHA in `.deploy/history`), redeploys, and verifies `/api/v1/version` + checker model config.
-- **7-Day Uptime Hardening:** `infra/docker-compose.yml` configures Docker `json-file` log rotation (`max-size: 10m`, `max-file: 3`) on all 5 services; [`scripts/harden-ec2-pa5.sh`](./scripts/harden-ec2-pa5.sh) verifies 2 GB swap, disk headroom, `systemd Restart=always`, HTTPS endpoints, and live log hygiene.
+- **7-Day Uptime Hardening:** `infra/docker-compose.yml` configures Docker `json-file` log rotation (`max-size: 10m`, `max-file: 3`) on all 5 services; [`scripts/harden-ec2-pa5.sh`](./scripts/harden-ec2-pa5.sh) checks that some swap is active (when none is, it creates and persists a 2 GB `/swapfile`), warns at root disk usage of 80% or more (and prunes Docker images and vacuums journald), checks that `leetkob-judge` is active and warns when its `Restart` policy is neither `always` nor `on-failure`, prints Compose status, requests `/health` and `/api/v1/version`, and audits live logs for secrets and PII.
 
 ---
 
@@ -74,7 +74,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
   3. Judge duration & verdicts (`leetkob_judge_duration_seconds_bucket`, `leetkob_judge_jobs_total`)
   4. Model calls (count, latency, error + timeout share — `leetkob_model_calls_total`, `leetkob_model_latency_seconds_bucket`)
   5. Share of `unsure` (`leetkob_findings_total{verdict="unsure"}` over `leetkob_findings_total`)
-  6. Model spend vs. per-lab cap (`leetkob_lab_spend_usd`, `leetkob_lab_cap_usd`, cumulative `leetkob_model_cost_USD_total`)
+  6. Model spend vs. per-lab cap (`leetkob_lab_spend_usd`, `leetkob_lab_cap_usd` and cumulative `leetkob_model_cost_USD_total`, each queried by the regex the dashboard uses because the unit suffix may be exported as `_USD`; exact names from `import.sh list-metrics`)
 - **Find One Submission (logs and trace):**
   1. Loki (Explore): `{service_name=~"leetkob-.+"} | json | submissionId="<id>"` returns lines from `api`, `judge` and `checker` (also the dashboard row 7 textbox).
   2. Copy the `traceId` of any line and open it in Tempo. The trace holds: `POST /api/v1/labs/:labId/submissions` (HTTP server span) > `judge.enqueue` > `judge.job` (children `judge.compile`, `judge.test` per test case, `judge.result_enqueue`) > `verdict.store` > `checker.enqueue` > `checker.job` (children `checker.sanitize`, `checker.hard_rules`, `checker.llm_call` per model attempt) > `findings.store`. The `traceparent` travels in the queue payloads, so the three services share one trace id.
