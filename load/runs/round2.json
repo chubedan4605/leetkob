@@ -1,0 +1,89 @@
+{
+  "pass": true,
+  "interrupted": false,
+  "fail_reasons": [],
+  "run": {
+    "base_url": "https://54-206-212-108.sslip.io",
+    "lab_id": "ab5182a9-1142-4711-862c-b0bb3efabe37",
+    "lab_created_by_script": true,
+    "started_at": "2026-12-23T13:32:48.862Z",
+    "finished_at": "2026-12-23T13:37:39.047Z",
+    "duration_seconds": 290.2,
+    "timeout_seconds": 780,
+    "timed_out": false
+  },
+  "students": {
+    "requested": 80,
+    "logged_in": 80,
+    "login_failed": 0
+  },
+  "sent": 80,
+  "accepted": 80,
+  "idempotent_replays": 0,
+  "retries_by_status": {},
+  "failed": {
+    "total": 0,
+    "by_status": {}
+  },
+  "server_errors": {
+    "total": 0,
+    "by_status": {},
+    "by_phase": {}
+  },
+  "poll_errors": {
+    "total": 0,
+    "by_status": {}
+  },
+  "send_spread_ms": 82,
+  "duplicates": {
+    "duplicate_submissions": 0,
+    "students": [],
+    "acknowledged_but_not_listed": 0,
+    "unverified_students": 0,
+    "check_complete": true
+  },
+  "reached_final_result": 80,
+  "verdicts": {
+    "AC": 80
+  },
+  "send_window_ms": {
+    "first_send_to_last_ack": 2423
+  },
+  "submit_to_result": {
+    "client_observed": {
+      "n": 80,
+      "p50_ms": 97932,
+      "p95_ms": 149388,
+      "max_ms": 154231
+    },
+    "server_side_received_to_judged": {
+      "n": 80,
+      "p50_ms": 95034,
+      "p95_ms": 146577,
+      "max_ms": 150795
+    }
+  },
+  "queue_drain_ms": {
+    "judge": 154313,
+    "checker": null
+  },
+  "model": {
+    "available": true,
+    "accepted_students_ac": 80,
+    "submissions_with_findings": 0,
+    "submissions_reached_model": 0,
+    "submissions_provider_error": 0,
+    "llm_findings_by_unsure_reason": {},
+    "models": [],
+    "cost_usd": 0,
+    "cost_usd_per_model_submission": null,
+    "lab_spent_usd_before": 0,
+    "lab_spent_usd_after": 0,
+    "lab_max_cost_usd": 1,
+    "cost_source": "delta of lab.spentCostUsd (GET /api/v1/labs/:id as TA); the API exposes no per-submission cost"
+  },
+  "errors": [],
+  "warnings": [
+    "checker idle for 120s with 0/80 AC submissions checked"
+  ]
+}
