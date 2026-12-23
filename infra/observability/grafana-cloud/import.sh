@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Import the LeeTKOB PA5 dashboard and alert rules into Grafana Cloud.
 # Usage: GRAFANA_URL=https://<stack>.grafana.net GRAFANA_TOKEN=... ./import.sh [--dry-run] [import|list-metrics]
-# Needs: bash, curl, jq, python3 with PyYAML. The token is read from the environment and never printed.
+# Optional: PROM_UID / LOKI_UID pick a datasource explicitly (otherwise chosen by name, see datasource_uid).
+# Needs: bash, curl, jq, python3 with PyYAML. The token is read from the environment, handed to curl on stdin
+# (so it is not in `ps` output) and never printed.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,21 +32,35 @@ api() {
     echo '{}'
     return 0
   fi
-  local args=(-sS --fail-with-body -X "$method" -H "Authorization: Bearer $GRAFANA_TOKEN" -H "Content-Type: application/json")
+  local args=(-sS --fail-with-body -X "$method" -K - -H "Content-Type: application/json")
   if [[ "$path" == /api/v1/provisioning/* ]]; then args+=(-H "X-Disable-Provenance: true"); fi
   [ -n "$body" ] && args+=(--data "$body")
-  curl "${args[@]}" "$GRAFANA_URL$path"
+  # printf is a builtin, so the token never appears in any process argument list.
+  printf 'header = "Authorization: Bearer %s"\n' "$GRAFANA_TOKEN" | curl "${args[@]}" "$GRAFANA_URL$path"
 }
 
-datasource_uid() { # type
-  if [ "$DRY" -eq 1 ]; then echo "<$1-uid>"; return 0; fi
-  local uid
-  uid="$(api GET /api/datasources | jq -r --arg t "$1" '[.[] | select(.type==$t)][0].uid // empty')"
-  [ -n "$uid" ] || { echo "no $1 datasource found" >&2; exit 1; }
-  echo "$uid"
+# datasource_uid TYPE NAME_REGEX OVERRIDE
+# Grafana Cloud stacks have several datasources per type (usage, ml-metrics, alert-state-history, usage-insights).
+# Pick the one whose name matches NAME_REGEX (grafanacloud-<stack>-prom / -logs), drop names containing
+# -usage, -ml, -alert-state or -insights, and fail unless exactly one remains. OVERRIDE (PROM_UID / LOKI_UID) wins.
+datasource_uid() {
+  local type="$1" re="$2" override="${3:-}"
+  if [ -n "$override" ]; then echo "$override"; return 0; fi
+  if [ "$DRY" -eq 1 ]; then echo "<$type-uid>"; return 0; fi
+  local rows count
+  rows="$(api GET /api/datasources | jq -r --arg t "$type" --arg re "$re" '
+    .[] | select(.type == $t and (.name | test($re)) and (.name | test("-(usage|ml|alert-state|insights)"; "i") | not))
+    | "\(.uid)\t\(.name)"')"
+  count="$(printf '%s' "$rows" | grep -c . || true)"
+  if [ "$count" -ne 1 ]; then
+    echo "expected exactly one $type datasource matching /$re/, found $count; set the uid explicitly (PROM_UID or LOKI_UID)." >&2
+    [ "$count" -gt 0 ] && printf 'candidates (uid, name):\n%s\n' "$rows" >&2
+    exit 1
+  fi
+  printf '%s' "$rows" | cut -f1
 }
 
-PROM_UID="$(datasource_uid prometheus)"
+PROM_UID="$(datasource_uid prometheus '^grafanacloud-.+-prom$' "${PROM_UID:-}")"
 
 if [ "$CMD" = list-metrics ]; then
   if [ "$DRY" -eq 1 ]; then
@@ -55,7 +71,7 @@ if [ "$CMD" = list-metrics ]; then
   exit 0
 fi
 
-LOKI_UID="$(datasource_uid loki)"
+LOKI_UID="$(datasource_uid loki '^grafanacloud-.+-logs$' "${LOKI_UID:-}")"
 
 # 1. Folder
 if [ "$DRY" -eq 1 ] || ! api GET "/api/folders/$FOLDER_UID" >/dev/null 2>&1; then
@@ -96,6 +112,14 @@ echo "$RULES_JSON" | jq -c '.[]' | while read -r rule; do
     api POST /api/v1/provisioning/alert-rules "$rule" >/dev/null
   fi
   echo "alert rule ok: $(echo "$rule" | jq -r .title)"
+done
+
+# 4. Evaluation interval: set every imported rule group to 1m (matches `interval: 1m` in alert-rules.yaml).
+# Rules created through /alert-rules take the stack default interval; read each group back and write it with 60 s.
+echo "$RULES_JSON" | jq -r '[.[].ruleGroup] | unique[]' | while read -r group; do
+  gpath="/api/v1/provisioning/folder/$FOLDER_UID/rule-groups/$group"
+  api PUT "$gpath" "$(api GET "$gpath" | jq -c '.interval = 60')" >/dev/null
+  echo "rule group interval 1m ok: $group"
 done
 
 echo "Dashboard: $GRAFANA_URL$DASH_PATH"
