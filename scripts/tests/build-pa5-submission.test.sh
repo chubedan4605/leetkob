@@ -58,6 +58,19 @@ git checkout -q PA5.md
 mv ACCESS.md "$T/A.md"
 node scripts/build-pa5-submission.mjs --total=87 > /dev/null 2>&1; [ $? -ne 0 ]; check "missing ACCESS.md fails" $?
 mv "$T/A.md" ACCESS.md
+echo "// x" >> PA5.md
+node scripts/build-pa5-submission.mjs --total=87 --allow-untagged > /dev/null 2>&1; [ $? -ne 0 ]; check "dirty tree + --allow-untagged fails" $?
+git checkout -q PA5.md
+BASE="$(git rev-parse HEAD)"
+mkdir -p load && printf 'a\n| x | [[FILL: round 1 numbers]] |\n' > load/RESULT.md
+git add load/RESULT.md && git commit -qm marker && git tag -f pa5 > /dev/null
+out="$(node scripts/build-pa5-submission.mjs --total=87 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep -q 'load/RESULT.md:2' <<<"$out"; check "[[FILL: x]] in load/RESULT.md fails and names file:line" $?
+git reset -q --hard "$BASE" && git tag -f pa5 > /dev/null
+echo 'todo [[FILL]]' >> PA5.md && git commit -qam marker && git tag -f pa5 > /dev/null
+out="$(node scripts/build-pa5-submission.mjs --total=87 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep -q 'PA5.md:2' <<<"$out"; check "[[FILL]] in PA5.md fails and names file:line" $?
+git reset -q --hard "$BASE" && git tag -f pa5 > /dev/null
 echo k > secret.pem && git add -f secret.pem && git commit -qm pem && git tag -f pa5 > /dev/null
 node scripts/build-pa5-submission.mjs --total=87 > /dev/null 2>&1; [ $? -ne 0 ]; check "tracked .pem fails" $?
 git rm -q --cached secret.pem && mkdir -p apps/api/dist && git add -f apps/api/dist/x.js && git commit -qm dist && git tag -f pa5 > /dev/null

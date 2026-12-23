@@ -8,8 +8,10 @@
  * Enforces every Rubric "What you hand in" & "How to submit" guard:
  *   1. `ACCESS.md` MUST exist on disk AND MUST NOT be tracked in git (`git ls-files ACCESS.md` == empty).
  *   2. Zero secret files (`.env`, `marking.env`, `*.pem`, `node_modules`) inside tracked files or zip.
- *   3. `PA5.md` and `SELF_ASSESSMENT_REPORT.md` MUST exist and contain zero `[FILL_...]` / `[INSERT_...]` placeholders.
- *   4. Verifies `pa5` git tag exists (pass `--allow-untagged` for dry-run pre-tag check).
+ *   3. `PA5.md` and `SELF_ASSESSMENT_REPORT.md` MUST exist; they, `load/RESULT.md`, `AI-LOG.md` and every
+ *      tracked file under `docs/postmortem/` MUST contain zero `[[FILL...]]` / `[FILL_...]` / `[INSERT_...]` markers.
+ *   4. Verifies `pa5` git tag exists and HEAD == pa5 (`--allow-untagged` skips only this; the zip is then NOT a
+ *      valid submission). The dirty-tree check always applies, except with `--dry-run`.
  *
  * Usage:
  *   node scripts/build-pa5-submission.mjs [--total=96] [--allow-untagged] [--dry-run]
@@ -76,32 +78,50 @@ function main() {
 
   // 2b. The zip copies tracked files from disk, so they must match HEAD (the pa5 tag).
   const dirty = git(["status", "--porcelain", "--untracked-files=no"]);
-  if (dirty.length > 0 && !opts.allowUntagged) {
+  if (dirty.length > 0 && !opts.dryRun) {
     fail(`Working tree has uncommitted changes to tracked files:\n${dirty}`);
   }
 
-  // 3. Verify PA5.md and SELF_ASSESSMENT_REPORT.md exist and have no leftover placeholders
+  // 3. Required docs must exist; every hand-in doc that can carry markers must have none left.
   for (const doc of ["PA5.md", "SELF_ASSESSMENT_REPORT.md"]) {
+    if (!fs.existsSync(path.join(REPO_ROOT, doc))) fail(`Missing required hand-in file: ${doc}`);
+  }
+  const markerDocs = [
+    "PA5.md",
+    "SELF_ASSESSMENT_REPORT.md",
+    "load/RESULT.md",
+    "AI-LOG.md",
+    ...allTracked.filter((f) => f.startsWith("docs/postmortem/")),
+  ];
+  const markerRe = /\[\[FILL|\[(FILL_|INSERT_|PENDING_)/;
+  for (const doc of markerDocs) {
     const docPath = path.join(REPO_ROOT, doc);
-    if (!fs.existsSync(docPath)) fail(`Missing required hand-in file: ${doc}`);
-    const content = fs.readFileSync(docPath, "utf8");
-    const placeholder = content.match(/\[(FILL_|INSERT_|PENDING_)[^\]]*\]/);
-    if (placeholder && !opts.dryRun) {
-      fail(`${doc} still contains unfinished placeholder: ${placeholder[0]}`);
+    if (!fs.existsSync(docPath)) continue;
+    const lines = fs.readFileSync(docPath, "utf8").split(/\r?\n/);
+    const idx = lines.findIndex((l) => markerRe.test(l));
+    if (idx >= 0 && !opts.dryRun) {
+      fail(
+        `${doc}:${idx + 1} still contains an unfinished placeholder: ${lines[idx].trim().slice(0, 120)}`,
+      );
     }
   }
 
   // 4. Verify `pa5` tag exists and matches HEAD
-  const pa5Tag = git(["tag", "-l", "pa5"]);
-  if (!pa5Tag && !opts.allowUntagged) {
-    fail(
-      "Git tag `pa5` does not exist yet. Tag `pa5` first (or pass --allow-untagged for dry run).",
+  if (opts.allowUntagged) {
+    console.warn(
+      "[build-pa5-submission] WARNING: --allow-untagged skips the pa5 tag / HEAD check. " +
+        "The resulting zip is NOT a valid submission.",
     );
-  }
-  if (pa5Tag) {
+  } else {
+    const pa5Tag = git(["tag", "-l", "pa5"]);
+    if (!pa5Tag) {
+      fail(
+        "Git tag `pa5` does not exist yet. Tag `pa5` first (--allow-untagged is for a dry run only).",
+      );
+    }
     const headSha = git(["rev-parse", "HEAD"]);
     const tagSha = git(["rev-parse", "pa5^{commit}"]);
-    if (headSha !== tagSha && !opts.allowUntagged) {
+    if (headSha !== tagSha) {
       fail(`HEAD (${headSha}) does not match tag pa5 (${tagSha}). Checkout pa5 before packaging.`);
     }
   }
