@@ -20,6 +20,8 @@ Files: `dashboard-leetkob-pa5.json`, `alert-rules.yaml`, `import.sh`. Telemetry 
 
 The alert is a guard on the oldest waiting job, not a direct 95th percentile; the panel "Judge duration p95" and the optional alert "Judge p95 > 60s" cover the duration side.
 
+Alert rules in `alert-rules.yaml` (group `leetkob-pa5-slo`, evaluated every 1 min): `SLO: judge oldest job age > 60s` (no data counts as alerting, because the queue gauges come only from `leetkob-api`), `Model errors high` (error + timeout share above 20%, at least 5 calls in 5 min), `Judge p95 > 60s`, and `Unsure share high` (unsure findings above 30% of all findings over 30 min, at least 10 findings, from `leetkob_findings_total{verdict}`).
+
 ## Assumed metric names (verify in one step)
 
 Grafana Cloud rewrites OTLP names. Run `./import.sh list-metrics` (prints names matching `leetkob|http_server` from the label values API) and compare with this table. Rows marked "regex" are queried with `{__name__=~"..."}` because the unit `USD` handling is uncertain.

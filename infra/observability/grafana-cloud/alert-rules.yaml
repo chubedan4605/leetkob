@@ -10,7 +10,8 @@ groups:
         title: "SLO: judge oldest job age > 60s"
         condition: C
         for: 1m
-        noDataState: OK
+        # Queue gauges come only from leetkob-api: silence must not look healthy.
+        noDataState: Alerting
         execErrState: Error
         labels:
           severity: critical
@@ -118,3 +119,43 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [60] }
+      - uid: leetkob-unsure-share-high
+        title: Unsure share high
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            More than 30% of findings in the last 30 min are unsure (at least 10 findings), usually a sign that
+            the model is failing or timing out and the TA queue is filling with unresolved items. Check the
+            "Model errors high" rule and Loki {service_name="leetkob-checker"} | json | level="error", then open
+            the traceId field of a failing submission.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: ${DS_PROMETHEUS_UID}
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                (sum(increase(leetkob_findings_total{verdict="unsure"}[30m]))
+                / sum(increase(leetkob_findings_total[30m])))
+                and on() (sum(increase(leetkob_findings_total[30m])) >= 10)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.3] }

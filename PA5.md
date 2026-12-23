@@ -86,7 +86,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
 
   The alert guards the oldest waiting job; it is not a direct 95th percentile. The dashboard panel "Judge duration p50 / p95" covers the duration side.
 
-- **Alert Rules** ([`alert-rules.yaml`](./infra/observability/grafana-cloud/alert-rules.yaml), imported by `import.sh`): `SLO: judge oldest job age > 60s` (watches the SLO), `Model errors high`, `Judge p95 > 60s`. Import evidence: `[[FILL: alert rules list screenshot path, showing the three rules in Grafana Cloud]]`.
+- **Alert Rules** ([`alert-rules.yaml`](./infra/observability/grafana-cloud/alert-rules.yaml), imported by `import.sh`): `SLO: judge oldest job age > 60s` (watches the SLO), `Model errors high`, `Judge p95 > 60s`, `Unsure share high` (unsure findings above 30% of all findings over 30 min, at least 10 findings). Import evidence: `[[FILL: alert rules list screenshot path, showing the four rules in Grafana Cloud]]`.
 - **Fired Alert Evidence:** `[[FILL: firing time UTC + state-history screenshot path + matching submissionId and Loki log range]]`. Procedure to reproduce: [`infra/observability/grafana-cloud/README.md`](./infra/observability/grafana-cloud/README.md), section "Make the SLO alert fire on purpose".
 
 ---
