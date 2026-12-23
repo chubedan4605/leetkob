@@ -1,0 +1,120 @@
+# Grafana alerting file-provisioning format. Replace ${DS_PROMETHEUS_UID} before use (see README).
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: leetkob-pa5-slo
+    folder: LeeTKOB
+    interval: 1m
+    rules:
+      - uid: leetkob-slo-judge-oldest-age
+        title: "SLO: judge oldest job age > 60s"
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          slo: judge-verdict-60s
+        annotations:
+          summary: >-
+            The oldest job in the judge queue is older than 60 s, so the SLO "95% of submissions get a judge verdict
+            within 60 s" is at risk. To find affected submissions, search Loki for
+            {service_name=~"leetkob-.+"} | json | submissionId="<id>" and open the traceId field.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: ${DS_PROMETHEUS_UID}
+            model:
+              refId: A
+              instant: true
+              expr: max(leetkob_queue_oldest_age_seconds{queue="judge"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [60] }
+      - uid: leetkob-model-errors-high
+        title: Model errors high
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            More than 20% of model calls in the last 5 min ended in provider_error or timeout (at least 5 calls).
+            Find the submissions with Loki {service_name="leetkob-checker"} | json | level="error" and open the
+            traceId field to see the failing checker.llm_call span.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: ${DS_PROMETHEUS_UID}
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                (sum(increase(leetkob_model_calls_total{outcome=~"provider_error|timeout"}[5m]))
+                / sum(increase(leetkob_model_calls_total[5m])))
+                and on() (sum(increase(leetkob_model_calls_total[5m])) >= 5)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.2] }
+      - uid: leetkob-judge-p95-high
+        title: Judge p95 > 60s
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+          slo: judge-verdict-60s
+        annotations:
+          summary: >-
+            Judge job duration p95 over 5 min is above 60 s. Find slow submissions with Loki
+            {service_name="leetkob-judge"} | json | submissionId="<id>" and open the traceId field.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: ${DS_PROMETHEUS_UID}
+            model:
+              refId: A
+              instant: true
+              expr: histogram_quantile(0.95, sum by (le) (rate(leetkob_judge_duration_seconds_bucket[5m])))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [60] }
