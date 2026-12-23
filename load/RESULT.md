@@ -7,16 +7,16 @@ Usage and pass criteria of the script: [`README.md`](./README.md).
 
 ## Setup
 
-| Item                | Value                                                                                                                                                          |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Target              | https://15-134-132-92.sslip.io                                                                                                                                 |
-| Deployed commit     | `[[FILL: shortCommit and tag from /api/v1/version at the time of round 1]]`                                                                                    |
-| Instance            | EC2, 2 vCPU, 1.9 GiB RAM, 2 GiB swap                                                                                                                           |
-| Judge               | host systemd service `leetkob-judge`, `JUDGE_CONCURRENCY=3` in round 1; round 2 value in "Change after round 1"                                                |
-| Sandbox             | all isolation controls on in both rounds (`--network=none`, non-root, read-only rootfs, no swap, PID limit, stdout cap, source cap); none relaxed for the test |
-| Model               | `gemini-3.1-flash-lite` (v1beta), production key                                                                                                               |
-| Students            | 80 distinct accounts `loadstudent01..80@leetkob.test`, one submission each, same lab, all first sends within 10 s                                              |
-| Run date and window | `[[FILL: UTC start and end of round 1 and round 2, from run.started_at and run.finished_at]]`                                                                  |
+| Item                | Value                                                                                                                                                                               |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Target              | https://15-134-132-92.sslip.io                                                                                                                                                      |
+| Deployed commit     | `[[FILL: shortCommit and tag from /api/v1/version at the time of round 1]]`                                                                                                         |
+| Instance            | EC2, 2 vCPU, 1.9 GiB RAM, 2 GiB swap                                                                                                                                                |
+| Judge               | host systemd service `leetkob-judge`, `JUDGE_CONCURRENCY=[[FILL: JUDGE_CONCURRENCY from /etc/leetkob-judge.env on the server]]` in round 1; round 2 value in "Change after round 1" |
+| Sandbox             | all isolation controls on in both rounds (`--network=none`, non-root, read-only rootfs, no swap, PID limit, stdout cap, source cap); none relaxed for the test                      |
+| Model               | `gemini-3.1-flash-lite` (v1beta), production key                                                                                                                                    |
+| Students            | 80 distinct accounts `loadstudent01..80@leetkob.test`, one submission each, same lab, all first sends within 10 s                                                                   |
+| Run date and window | `[[FILL: UTC start and end of round 1 and round 2, from run.started_at and run.finished_at]]`                                                                                       |
 
 Command (zero host mounts, network only; same as in [`PA5.md`](../PA5.md)):
 
