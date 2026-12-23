@@ -64,11 +64,20 @@ function main() {
   const allTracked = git(["ls-files"]).split(/\r?\n/).filter(Boolean);
   const forbiddenTracked = allTracked.filter(
     (f) =>
-      /(^|\/)(\.env(\..+)?|marking\.env|.*\.pem|ACCESS\.md)$/i.test(f) &&
+      (/(^|\/)(\.env(\..+)?|marking\.env|.*\.pem|ACCESS\.md|GOAL\.md|LESSONS\.md|HANDOFF\.md|DEBT\.md)$/i.test(
+        f,
+      ) ||
+        /(^|\/)(node_modules|dist|\.venv|out|\.deploy)\//.test(f)) &&
       !f.endsWith(".env.example"),
   );
   if (forbiddenTracked.length > 0) {
-    fail(`Forbidden secret files are tracked in git: ${forbiddenTracked.join(", ")}`);
+    fail(`Forbidden files are tracked in git: ${forbiddenTracked.join(", ")}`);
+  }
+
+  // 2b. The zip copies tracked files from disk, so they must match HEAD (the pa5 tag).
+  const dirty = git(["status", "--porcelain", "--untracked-files=no"]);
+  if (dirty.length > 0 && !opts.allowUntagged) {
+    fail(`Working tree has uncommitted changes to tracked files:\n${dirty}`);
   }
 
   // 3. Verify PA5.md and SELF_ASSESSMENT_REPORT.md exist and have no leftover placeholders
