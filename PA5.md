@@ -9,8 +9,8 @@
 
 ## 1. Public Deployment & Release Version (Criterion 1)
 
-- **Public HTTPS URL:** `https://13-239-27-168.sslip.io`
-- **Version Endpoint:** `https://13-239-27-168.sslip.io/api/v1/version` (and alias `/version`), returning `{ service, commit, shortCommit, tag, builtAt }` with `Cache-Control: no-store` (contract: [`docs/contract/version.md`](./docs/contract/version.md)).
+- **Public HTTPS URL:** `https://15-134-132-92.sslip.io`
+- **Version Endpoint:** `https://15-134-132-92.sslip.io/api/v1/version`, returning `{ service, commit, shortCommit, tag, builtAt }` with `Cache-Control: no-store` (contract: [`docs/contract/version.md`](./docs/contract/version.md)).
 - **Web Page Footer:** Every page displays `Release: pa5 · Commit: <shortCommit>` fetched live from `/api/v1/version` (`apps/web/src/App.tsx`).
 - **Marking Accounts:** Provided in `ACCESS.md` inside the submitted `.zip` archive (excluded from Git via `.gitignore`). Includes Admin, Class A TA (`ta1@leetkob.test`), Class B TA (`ta2@leetkob.test`), Student 1 (`student1@leetkob.test`), Student 2 (`student2@leetkob.test`), Load-Test TA (`ta-load@leetkob.test`) + 80 load-test students (`loadstudent01..80@leetkob.test`), and read-only Observability access.
 
@@ -31,7 +31,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
   - **Local dev:** `.env` copied from `.env.example` (git-ignored).
 - **Rollback to Previous Release:**
   ```bash
-  ssh -i <key.pem> ubuntu@13.239-27-168 'cd /home/ubuntu/leetkob && scripts/rollback.sh'
+  ssh -i <key.pem> ubuntu@15.134.132.92 'cd /home/ubuntu/leetkob && scripts/rollback.sh'
   ```
   Reads `.deploy/previous` (or any SHA in `.deploy/history`), redeploys, and verifies `/api/v1/version` + checker model config.
 - **7-Day Uptime Hardening:** `infra/docker-compose.yml` configures Docker `json-file` log rotation (`max-size: 10m`, `max-file: 3`) on all 5 services; [`scripts/harden-ec2-pa5.sh`](./scripts/harden-ec2-pa5.sh) verifies 2 GB swap, disk headroom, `systemd Restart=always`, HTTPS endpoints, and live log hygiene.
@@ -91,7 +91,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
   ```bash
   docker build -t leetkob-load load
   docker run --rm \
-    -e BASE_URL=https://13-239-27-168.sslip.io \
+    -e BASE_URL=https://15-134-132-92.sslip.io \
     -e STUDENT_PASSWORD='<MARKING_SEED_PASSWORD_FROM_ACCESS_MD>' \
     -e TA_EMAIL=ta-load@leetkob.test \
     -e TA_PASSWORD='<MARKING_SEED_PASSWORD_FROM_ACCESS_MD>' \
@@ -110,5 +110,5 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
 ## 6. AI-LOG & Measured Lab Cost (Criterion 6)
 
 - **AI Assistance Log:** [`AI-LOG.md`](./AI-LOG.md)
-- **Production Model:** `gemini-3.1-flash-lite` (fallback: `gemini-3.5-flash-lite`)
+- **Production Model:** `gemini-3.1-flash-lite` (Gemini API `v1beta`; no fallback model: transient errors 429/5xx are retried up to `LLM_TRANSIENT_RETRIES` (default 3) and a timed-out call up to `LLM_TIMEOUT_RETRIES` (default 1) with backoff; after that the finding is `unsure` for the TA)
 - **Measured Cost of One Lab (from Prometheus/CheckRun metrics):** `[FILL_AFTER_LOAD_TEST_RUN: exact USD from metrics + labId]`
