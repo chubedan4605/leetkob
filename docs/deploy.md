@@ -12,7 +12,7 @@ Push the ref (tag or commit) to GitHub, then from a laptop:
 scripts/deploy-remote.sh <ref>      # e.g. scripts/deploy-remote.sh pa5
 ```
 
-Env overrides: `LEETKOB_SSH_KEY` (default `~/.ssh/leetkob-ec2.pem`), `LEETKOB_HOST` (default `15.134.132.92`).
+Env overrides: `LEETKOB_SSH_KEY` (default `~/.ssh/leetkob-ec2.pem`), `LEETKOB_HOST` (default `54.206.212.108`).
 The commit must contain `scripts/deploy.sh`. The same steps run directly on the server with `scripts/deploy.sh <ref>` from `/home/ubuntu/leetkob`.
 
 **Ref resolution** (after `git fetch --tags --prune origin`; the same order in `deploy-remote.sh` and `deploy.sh`): a tag, else a commit sha (7-40 hex) known to the clone, else `origin/<name>`. Local branches are never used (the server's local `main` can be stale). Anything else is refused.

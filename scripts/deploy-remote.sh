@@ -10,7 +10,7 @@ if ! [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ "$REF" == *..* ]]; then
 fi
 
 KEY="${LEETKOB_SSH_KEY:-$HOME/.ssh/leetkob-ec2.pem}"
-HOST="${LEETKOB_HOST:-15.134.132.92}"
+HOST="${LEETKOB_HOST:-54.206.212.108}"
 # Run the deploy script of the commit being deployed, read from the server's clone.
 # Same resolution as deploy.sh: tag, then sha, then origin/<branch>; never a (possibly stale) local branch.
 # REF is validated above, so quoting it in single quotes is safe. POSIX sh only: no [[ ]].

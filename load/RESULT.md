@@ -9,7 +9,7 @@ Usage and pass criteria of the script: [`README.md`](./README.md).
 
 | Item                | Value                                                                                                                                                                               |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Target              | https://15-134-132-92.sslip.io                                                                                                                                                      |
+| Target              | https://54-206-212-108.sslip.io                                                                                                                                                     |
 | Deployed commit     | `[[FILL: shortCommit and tag from /api/v1/version at the time of round 1]]`                                                                                                         |
 | Instance            | EC2, 2 vCPU, 1.9 GiB RAM, 2 GiB swap                                                                                                                                                |
 | Judge               | host systemd service `leetkob-judge`, `JUDGE_CONCURRENCY=[[FILL: JUDGE_CONCURRENCY from /etc/leetkob-judge.env on the server]]` in round 1; round 2 value in "Change after round 1" |
@@ -23,7 +23,7 @@ Command (zero host mounts, network only; same as in [`PA5.md`](../PA5.md)):
 ```bash
 docker build -t leetkob-load load
 docker run --rm \
-  -e BASE_URL=https://15-134-132-92.sslip.io \
+  -e BASE_URL=https://54-206-212-108.sslip.io \
   -e STUDENT_PASSWORD='<MARKING_SEED_PASSWORD_FROM_ACCESS_MD>' \
   -e TA_EMAIL=ta-load@leetkob.test \
   -e TA_PASSWORD='<MARKING_SEED_PASSWORD_FROM_ACCESS_MD>' \

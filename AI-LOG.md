@@ -109,6 +109,17 @@ Measured lab cost (từ metric `leetkob_model_cost` / `leetkob_lab_spend_usd` tr
 
 ---
 
+## 2026-12-23 — Cập nhật Elastic IP cố định cho EC2 Production (`54.206.212.108`) (B — Nhật Phong)
+
+Tool: Antigravity (Gemini Carbon).
+Asked for: pull code `main` mới nhất, kiểm tra tình trạng URL deploy sau khi gắn AWS Elastic IP `54.206.212.108`, và cập nhật đồng bộ cấu hình `DOMAIN`/`CORS_ORIGIN` trên EC2 cùng tài liệu/script deploy trong repo.
+Kept: cài đặt quyền truy cập khóa SSH cục bộ `~/.ssh/leetkob-ec2.pem` chỉ cho chủ sở hữu; đổi `DOMAIN=54-206-212-108.sslip.io` và `CORS_ORIGIN=https://54-206-212-108.sslip.io` trong `/home/ubuntu/leetkob/.env` trên EC2 (không in bất kỳ secret nào ra stdout); cập nhật đồng bộ IP/URL mới tại `PA5.md`, `SELF_ASSESSMENT_REPORT.md`, `docs/deploy.md`, `load/RESULT.md` và `scripts/deploy-remote.sh`.
+Changed: phát hiện Caddy từ chối bắt tay TLS cho `54-206-212-108.sslip.io` do `.env` trên EC2 còn giữ `DOMAIN` cũ và tiến trình `leetkob-judge.service` đang ở trạng thái `inactive` từ `07:08 UTC` → reload `api` + `caddy` để cấp chứng chỉ Let's Encrypt mới và khởi động lại `leetkob-judge`.
+Rejected: đọc hoặc in toàn bộ nội dung `.env` trên EC2 (chỉ lọc đúng 2 khóa `DOMAIN` và `CORS_ORIGIN` để bảo vệ secret theo Mức 3 `AGENTS.md`); sửa ngược các hồ sơ lịch sử `PA3.md` / `PA4.md`.
+By hand: cấp phát và gắn Elastic IP `54.206.212.108` trên AWS Console cho EC2 instance, cung cấp khóa SSH `.pem` và xác nhận truy cập HTTPS thực tế.
+
+---
+
 ## LLM feature in our product: dữ liệu rời khỏi hệ thống (rule 6)
 
 - **Gửi ra mô hình:** chỉ đề bài (`statement.md`), các ràng buộc ngữ nghĩa (`constraints.json`), và mã nguồn C++ của bài nộp `Accepted` **sau khi đã xóa toàn bộ comment, họ tên và MSSV** (giữ nguyên số dòng gốc bằng khoảng trắng). Không gửi bài không `Accepted`, không gửi thông tin tài khoản, test ẩn hay secret.

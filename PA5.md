@@ -9,8 +9,8 @@
 
 ## 1. Public Deployment & Release Version (Criterion 1)
 
-- **Public HTTPS URL:** `https://15-134-132-92.sslip.io`
-- **Version Endpoint:** `https://15-134-132-92.sslip.io/api/v1/version`, returning `{ service, commit, shortCommit, tag, builtAt }` with `Cache-Control: no-store` (contract: [`docs/contract/version.md`](./docs/contract/version.md)).
+- **Public HTTPS URL:** `https://54-206-212-108.sslip.io`
+- **Version Endpoint:** `https://54-206-212-108.sslip.io/api/v1/version`, returning `{ service, commit, shortCommit, tag, builtAt }` with `Cache-Control: no-store` (contract: [`docs/contract/version.md`](./docs/contract/version.md)).
 - **Web Page Footer:** Every page displays `Release: pa5 · Commit: <shortCommit>` fetched live from `/api/v1/version` (`apps/web/src/App.tsx`).
 - **Marking Accounts:** Provided in `ACCESS.md` inside the submitted `.zip` archive (excluded from Git via `.gitignore`). Includes Admin, Class A TA (`ta1@leetkob.test`), Class B TA (`ta2@leetkob.test`), Student 1 (`student1@leetkob.test`), Student 2 (`student2@leetkob.test`), Load-Test TA (`ta-load@leetkob.test`) + 80 load-test students (`loadstudent01..80@leetkob.test`), and read-only Observability access.
 
@@ -31,7 +31,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
   - **Local dev:** `.env` copied from `.env.example` (git-ignored).
 - **Rollback to Previous Release:**
   ```bash
-  ssh -i <key.pem> ubuntu@15.134.132.92 'cd /home/ubuntu/leetkob && scripts/rollback.sh'
+  ssh -i <key.pem> ubuntu@54.206.212.108 'cd /home/ubuntu/leetkob && scripts/rollback.sh'
   ```
   Reads `.deploy/previous` (or any SHA in `.deploy/history`), redeploys, and verifies `/api/v1/version` + checker model config.
 - **7-Day Uptime Hardening:** `infra/docker-compose.yml` configures Docker `json-file` log rotation (`max-size: 10m`, `max-file: 3`) on all 5 services; [`scripts/harden-ec2-pa5.sh`](./scripts/harden-ec2-pa5.sh) checks that some swap is active (when none is, it creates and persists a 2 GB `/swapfile`), warns at root disk usage of 80% or more (and prunes Docker images and vacuums journald), checks that `leetkob-judge` is active and warns when its `Restart` policy is neither `always` nor `on-failure`, prints Compose status, requests `/health` and `/api/v1/version`, and audits live logs for secrets and PII.
@@ -98,7 +98,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
   ```bash
   docker build -t leetkob-load load
   docker run --rm \
-    -e BASE_URL=https://15-134-132-92.sslip.io \
+    -e BASE_URL=https://54-206-212-108.sslip.io \
     -e STUDENT_PASSWORD='<MARKING_SEED_PASSWORD_FROM_ACCESS_MD>' \
     -e TA_EMAIL=ta-load@leetkob.test \
     -e TA_PASSWORD='<MARKING_SEED_PASSWORD_FROM_ACCESS_MD>' \

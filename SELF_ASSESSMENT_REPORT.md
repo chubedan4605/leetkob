@@ -2,7 +2,7 @@
 
 - **Nhóm:** `23120279` (Nguyễn Lê Quang Kan — R2) — `23120321` (Lâm Nhật Phong — R1) — `23120322` (Lê Thanh Phong — R3)
 - **Repository:** https://github.com/chubedan4605/leetkob (Public, tag `pa5`)
-- **Deployment URL:** https://15-134-132-92.sslip.io/ — version: https://15-134-132-92.sslip.io/api/v1/version
+- **Deployment URL:** https://54-206-212-108.sslip.io/ — version: https://54-206-212-108.sslip.io/api/v1/version
 - **File nộp:** `23120279-23120321-23120322_[TỔNG].zip`
 
 Nguyên tắc tự chấm (bài học PA#4, bị trừ 10đ trung thực): chỉ tính điểm cho phần có bằng chứng người chấm tự mở được (URL, commit, file, run CI, ảnh chụp); phần chưa chạy thật hoặc chưa có bằng chứng thì không tính.
