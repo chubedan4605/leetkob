@@ -9,8 +9,8 @@
 
 ## 1. Public Deployment & Release Version (Criterion 1)
 
-- **Public HTTPS URL:** `https://13-239-27-168.sslip.io`
-- **Version Endpoint:** `https://13-239-27-168.sslip.io/api/v1/version` (and alias `/version`), returning `{ service, commit, shortCommit, tag, builtAt }` with `Cache-Control: no-store` (contract: [`docs/contract/version.md`](./docs/contract/version.md)).
+- **Public HTTPS URL:** `https://15-134-132-92.sslip.io`
+- **Version Endpoint:** `https://15-134-132-92.sslip.io/api/v1/version`, returning `{ service, commit, shortCommit, tag, builtAt }` with `Cache-Control: no-store` (contract: [`docs/contract/version.md`](./docs/contract/version.md)).
 - **Web Page Footer:** Every page displays `Release: pa5 · Commit: <shortCommit>` fetched live from `/api/v1/version` (`apps/web/src/App.tsx`).
 - **Marking Accounts:** Provided in `ACCESS.md` inside the submitted `.zip` archive (excluded from Git via `.gitignore`). Includes Admin, Class A TA (`ta1@leetkob.test`), Class B TA (`ta2@leetkob.test`), Student 1 (`student1@leetkob.test`), Student 2 (`student2@leetkob.test`), Load-Test TA (`ta-load@leetkob.test`) + 80 load-test students (`loadstudent01..80@leetkob.test`), and read-only Observability access.
 
@@ -31,7 +31,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
   - **Local dev:** `.env` copied from `.env.example` (git-ignored).
 - **Rollback to Previous Release:**
   ```bash
-  ssh -i <key.pem> ubuntu@13.239-27-168 'cd /home/ubuntu/leetkob && scripts/rollback.sh'
+  ssh -i <key.pem> ubuntu@15.134.132.92 'cd /home/ubuntu/leetkob && scripts/rollback.sh'
   ```
   Reads `.deploy/previous` (or any SHA in `.deploy/history`), redeploys, and verifies `/api/v1/version` + checker model config.
 - **7-Day Uptime Hardening:** `infra/docker-compose.yml` configures Docker `json-file` log rotation (`max-size: 10m`, `max-file: 3`) on all 5 services; [`scripts/harden-ec2-pa5.sh`](./scripts/harden-ec2-pa5.sh) verifies 2 GB swap, disk headroom, `systemd Restart=always`, HTTPS endpoints, and live log hygiene.
@@ -40,7 +40,7 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
 
 ## 2. Walkthrough Recording & PO FAQ Decisions (Criterion 2)
 
-- **Walkthrough Video (`≤ 10 min`, recorded AFTER `git tag pa5` & deploy):** `[INSERT_FIXED_GOOGLE_DRIVE_LINK_BEFORE_TAG_PA5]`
+- **Walkthrough Video (`≤ 10 min`, recorded AFTER `git tag pa5` & deploy):** `[[FILL: fixed Google Drive link of the walkthrough video, recorded after git tag pa5 and deploy]]`
 - **Appeals & Grade Override API Contract:** [`docs/contract/appeals.md`](./docs/contract/appeals.md)
 - **Automated 6-Step E2E Test Suite:** [`apps/api/src/modules/appeals/appeals.test.ts`](./apps/api/src/modules/appeals/appeals.test.ts)
 - **Real-Time Judge Status:** `GET /api/v1/submissions/:submissionId/events` streams Server-Sent Events (`PENDING -> RUNNING -> AC/WA/TLE/MLE/RE/CE`) over `Authorization: Bearer` fetch stream with `flush_interval -1` in Caddy — no page reload required.
@@ -67,20 +67,27 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
 ## 3. Observability, SLO & Alerting (Criterion 3)
 
 - **Observability Stack & Query Guide:** [`docs/observability.md`](./docs/observability.md)
-- **Grafana Cloud URL (read-only credentials in `ACCESS.md`):** `[INSERT_GRAFANA_CLOUD_URL]`
-- **Dashboard:** `[INSERT_DASHBOARD_NAME_AND_LINK]` — covers all 6 required groups:
+- **Grafana Cloud URL:** https://cordialtortilla1354.grafana.net (read-only viewer credentials in `ACCESS.md`). `api`, `judge` and `checker` send logs, metrics and traces over OTLP (Loki, Mimir, Tempo).
+- **Dashboard:** "LeeTKOB PA5 — Production", imported from [`infra/observability/grafana-cloud/dashboard-leetkob-pa5.json`](./infra/observability/grafana-cloud/dashboard-leetkob-pa5.json) with [`import.sh`](./infra/observability/grafana-cloud/import.sh); deep link `[[FILL: dashboard URL printed by import.sh]]`. The six required groups (rows 1-6 of the dashboard; row 7 is the per-submission log panel):
   1. HTTP request rate & 4xx/5xx errors (`http_server_request_duration_seconds_count`)
   2. Queue depth & **age of the oldest job** (`leetkob_queue_depth`, `leetkob_queue_oldest_age_seconds`)
-  3. Judge duration & verdicts (`leetkob_judge_duration_seconds`, `leetkob_judge_jobs_total`)
-  4. Model calls (count, latency, errors & timeouts — `leetkob_model_calls_total`, `leetkob_model_latency_seconds`)
-  5. Share of `unsure` (`leetkob_findings_total{verdict="unsure"} / leetkob_findings_total`)
-  6. Model spend vs. per-lab cap (`leetkob_lab_spend_usd`, `leetkob_lab_cap_usd`, `leetkob_model_tokens_total`)
-- **Log Hygiene Guarantee:** Zero API keys, Bearer tokens, prompts, or student names/IDs in logs; verified via `node scripts/audit-log-hygiene.mjs` (0 hits).
+  3. Judge duration & verdicts (`leetkob_judge_duration_seconds_bucket`, `leetkob_judge_jobs_total`)
+  4. Model calls (count, latency, error + timeout share — `leetkob_model_calls_total`, `leetkob_model_latency_seconds_bucket`)
+  5. Share of `unsure` (`leetkob_findings_total{verdict="unsure"}` over `leetkob_findings_total`)
+  6. Model spend vs. per-lab cap (`leetkob_lab_spend_usd`, `leetkob_lab_cap_usd`, cumulative `leetkob_model_cost_USD_total`)
+- **Find One Submission (logs and trace):**
+  1. Loki (Explore): `{service_name=~"leetkob-.+"} | json | submissionId="<id>"` returns lines from `api`, `judge` and `checker` (also the dashboard row 7 textbox).
+  2. Copy the `traceId` of any line and open it in Tempo. The trace holds: `POST /api/v1/labs/:labId/submissions` (HTTP server span) > `judge.enqueue` > `judge.job` (children `judge.compile`, `judge.test` per test case, `judge.result_enqueue`) > `verdict.store` > `checker.enqueue` > `checker.job` (children `checker.sanitize`, `checker.hard_rules`, `checker.llm_call` per model attempt) > `findings.store`. The `traceparent` travels in the queue payloads, so the three services share one trace id.
+  3. Example: submission `[[FILL: submissionId used in the demo]]`, trace `[[FILL: traceId of that submission + screenshot path]]`.
+- **Log Hygiene:** no API keys, Bearer tokens, prompts, source code or student ids/emails in logs. Evidence: redaction tests [`apps/api/src/modules/observability/error-log-redaction.test.ts`](./apps/api/src/modules/observability/error-log-redaction.test.ts) and [`packages/telemetry/src/audit-log-hygiene.test.ts`](./packages/telemetry/src/audit-log-hygiene.test.ts); scanner [`scripts/audit-log-hygiene.mjs`](./scripts/audit-log-hygiene.mjs) (prints counts only, exit 1 on any hit). Audit result on the production logs: `[[FILL: audit-log-hygiene.mjs output over api, checker and judge logs after the load test]]`.
 - **Service Level Objective (SLO):**
-  > **95% of valid student submissions receive a final Judge verdict within 60 seconds** (monitored via `max(leetkob_queue_oldest_age_seconds{queue="judge"}) <= 60` and Judge E2E p95 `<= 60s`).
-- **Alert Watching the SLO:**
-  - **Alert Rule:** `SLO Breach: Judge Queue Oldest Job Age > 60s`
-  - **Verified Firing Event (matching Loki logs):** `[FILL_AFTER_LOAD_TEST_ROUND_1: UTC timestamp, Alert State History Firing -> Resolved, matching Loki submissionId / log range]`
+
+  > 95% of submissions get a judge verdict within 60 seconds of being queued, measured as the age of the oldest job in the judge queue (`leetkob_queue_oldest_age_seconds{queue="judge"}`). The alert "SLO: judge oldest job age > 60s" fires when that age stays above 60 s for 1 minute.
+
+  The alert guards the oldest waiting job; it is not a direct 95th percentile. The dashboard panel "Judge duration p50 / p95" covers the duration side.
+
+- **Alert Rules** ([`alert-rules.yaml`](./infra/observability/grafana-cloud/alert-rules.yaml), imported by `import.sh`): `SLO: judge oldest job age > 60s` (watches the SLO), `Model errors high`, `Judge p95 > 60s`. Import evidence: `[[FILL: alert rules list screenshot path, showing the three rules in Grafana Cloud]]`.
+- **Fired Alert Evidence:** `[[FILL: firing time UTC + state-history screenshot path + matching submissionId and Loki log range]]`. Procedure to reproduce: [`infra/observability/grafana-cloud/README.md`](./infra/observability/grafana-cloud/README.md), section "Make the SLO alert fire on purpose".
 
 ---
 
@@ -91,13 +98,13 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
   ```bash
   docker build -t leetkob-load load
   docker run --rm \
-    -e BASE_URL=https://13-239-27-168.sslip.io \
+    -e BASE_URL=https://15-134-132-92.sslip.io \
     -e STUDENT_PASSWORD='<MARKING_SEED_PASSWORD_FROM_ACCESS_MD>' \
     -e TA_EMAIL=ta-load@leetkob.test \
     -e TA_PASSWORD='<MARKING_SEED_PASSWORD_FROM_ACCESS_MD>' \
     leetkob-load
   ```
-- **Results, Saturation Analysis & Concurrency Fix:** [`load/RESULT.md`](./load/RESULT.md) _(populated after Round 1 & Round 2 EC2 runs; all 9 sandbox security controls remain enabled throughout)_.
+- **Results, Saturation Analysis & Concurrency Change:** [`load/RESULT.md`](./load/RESULT.md) (two rounds on the production instance; all sandbox security controls stay enabled in both).
 
 ---
 
@@ -110,5 +117,5 @@ Full runbook: [`docs/deploy.md`](./docs/deploy.md).
 ## 6. AI-LOG & Measured Lab Cost (Criterion 6)
 
 - **AI Assistance Log:** [`AI-LOG.md`](./AI-LOG.md)
-- **Production Model:** `gemini-3.1-flash-lite` (fallback: `gemini-3.5-flash-lite`)
-- **Measured Cost of One Lab (from Prometheus/CheckRun metrics):** `[FILL_AFTER_LOAD_TEST_RUN: exact USD from metrics + labId]`
+- **Production Model:** `gemini-3.1-flash-lite` (Gemini API `v1beta`; no fallback model: transient errors 429/5xx are retried up to `LLM_TRANSIENT_RETRIES` (default 3) and a timed-out call up to `LLM_TIMEOUT_RETRIES` (default 1) with backoff; after that the finding is `unsure` for the TA)
+- **Measured Cost of One Lab (from Prometheus/CheckRun metrics):** `[[FILL: exact USD of the load-test lab from the "Model cost (USD)" field of the load report and the leetkob_model_cost_USD_total metric, with labId]]`
