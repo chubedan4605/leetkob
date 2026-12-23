@@ -9,6 +9,14 @@
         }
     }
 
+    handle /health {
+        reverse_proxy api:3001
+    }
+
+    handle /version {
+        reverse_proxy api:3001
+    }
+
     handle {
         root * /srv/web
         try_files {path} /index.html
