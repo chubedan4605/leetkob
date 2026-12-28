@@ -31,6 +31,7 @@ Mọi hành vi sản phẩm phải tuân theo _Class Brief_ trước, sau đó t
 - Sửa đổi hợp đồng API đã chốt trong `docs/contract/` hoặc `packages/contracts`.
 - Sửa cờ bảo mật của `isolate` trong `apps/judge` hoặc cấu hình mạng trong `infra/docker-compose.yml`.
 - Chạy lệnh gọi mô hình LLM thật tốn token/chi phí (`GEMINI_API_KEY`) trên tập dữ liệu lớn.
+- Không đẩy nhiều PR chạy Eval gate (real model) cùng lúc trên key dùng chung; gom vào một PR tích hợp và giữ quota cho deploy + chấm.
 - Cài thêm thư viện bên thứ ba mới ngoài danh sách đã chốt.
 
 ### Mức 3 — Cấm tuyệt đối (Strictly Forbidden)
