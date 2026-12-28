@@ -10,6 +10,16 @@ on:
       - "pa*"
 
 jobs:
+  # Fast integrity check on every push. On pull requests the authoritative guard (protected files
+  # and eval set, from the base branch's copy) is .github/workflows/guard-tests.yml.
+  published-eval-integrity:
+    name: Published eval set integrity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify published eval set is byte-for-byte unchanged
+        run: bash scripts/verify-published-eval.sh leetkob-eval
+
   ts-quality-gate:
     name: TypeScript Lint, Typecheck, Unit, Contract & Sandbox Policy Tests
     runs-on: ubuntu-latest

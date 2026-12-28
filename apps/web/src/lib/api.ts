@@ -158,8 +158,15 @@ export interface CreateLabRequest {
   dueAt: string;
   cpuTimeLimitSeconds: number;
   memoryLimitMb: number;
+  /** Per-lab model cost cap in USD (G4); omitted -> API default 1.0. */
+  maxCostUsd?: number;
   testCases: Array<{ input: string; expectedOutput: string; isSample: boolean }>;
   constraints: Array<{ code: string; description: string; deduction: number }>;
+}
+
+/** GET /api/v1/classes: classes the caller may access (all classes for ADMIN). No member list. */
+export async function listClassesApi(): Promise<{ classes: AuthClassSummary[] }> {
+  return apiRequest<{ classes: AuthClassSummary[] }>("/classes");
 }
 
 export async function listLabsApi(): Promise<{ labs: LabDto[] }> {

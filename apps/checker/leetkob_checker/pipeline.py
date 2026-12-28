@@ -160,6 +160,7 @@ def _run_semantic_stage(
             output_tokens=meta.output_tokens if meta else None,
             cost_usd=reply[1] if reply is not None else None,
             error=error,
+            constraint_ids=ids,
         )
         if call_log is not None:
             call_log.record(
