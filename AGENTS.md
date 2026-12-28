@@ -60,9 +60,26 @@ pnpm test:contract   # Chỉ chạy Contract tests (PA#2 I3)
 apps/checker/.venv/Scripts/python -m pytest apps/checker/tests   # Windows
 # hoặc: apps/checker/.venv/bin/python -m pytest apps/checker/tests (Linux/CI)
 
-# Eval Gate (PA#4 E8 — exit code != 0 chặn merge)
-node scripts/eval.mjs --dataset apps/checker/sample_dataset --predictions apps/checker/sample_dataset/sample_predictions.jsonl
+# Eval Gate (PA#4 E8 — exit code != 0 chặn merge; giống job "Eval gate (real model)" trong ci.yml)
+bash scripts/check-dev-set.sh leetkob-eval && bash scripts/check-dev-set.sh && bash scripts/check-dev-set.sh eval/custom_cases
+# Không tốn quota (MODEL_OFF=1): 0 khấu trừ sai
+mkdir -p out
+MODEL_OFF=1 apps/checker/.venv/bin/leetkob-check --dataset apps/checker/dev_set --output out/dev-model-off.jsonl
+node scripts/eval.mjs --dataset apps/checker/dev_set --predictions out/dev-model-off.jsonl --gate wrongful
+# Mô hình thật (cần GEMINI_API_KEY — Mức 2): bộ eval công bố dùng eval.mjs của giảng viên
+apps/checker/.venv/bin/leetkob-check --dataset leetkob-eval --output out/published.jsonl --call-log out/published-calls.jsonl
+node leetkob-eval/eval.mjs --data leetkob-eval --predictions out/published.jsonl --json out/published-summary.json
+apps/checker/.venv/bin/leetkob-check --dataset apps/checker/dev_set --output out/dev.jsonl --call-log out/dev-calls.jsonl
+node scripts/eval.mjs --dataset apps/checker/dev_set --predictions out/dev.jsonl
+apps/checker/.venv/bin/leetkob-check --dataset eval/custom_cases --output out/custom.jsonl --call-log out/custom-calls.jsonl
+node scripts/eval.mjs --dataset eval/custom_cases --predictions out/custom.jsonl
+
+# Guard tests (chỉ trên PR) + toàn vẹn bộ eval công bố
+GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main bash scripts/guard-tests.sh
+(cd leetkob-eval && sha256sum -c --quiet ../scripts/published-eval.sha256)
 ```
+
+**Cổng dịch vụ:** Caddy (web + reverse proxy `/api` → `api:3001`) `80`/`443` công khai; `api` `3001` (chỉ trong mạng Docker); Postgres `5432` (chỉ trong mạng Docker); Redis `127.0.0.1:6379` (loopback); Vite dev `5173` (proxy `/api` → `localhost:3001`). `judge` và `checker` không mở cổng.
 
 ---
 
