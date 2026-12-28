@@ -216,7 +216,15 @@ def _traced_job(
         record_job_duration(elapsed)
         logger.info(
             "checker job finished",
-            extra={"verdicts": verdicts, "costUsd": result.cost_usd, "latencyMs": result.latency_ms},
+            extra={
+                "verdicts": verdicts,
+                "costUsd": result.cost_usd,
+                "latencyMs": result.latency_ms,
+                # Rule D1: ids decided by hard rules; the model-call lines list the ids it was sent.
+                "hard_rule_constraint_ids": [
+                    item.constraint_id for item in result.results if item.source == "HARD_RULE"
+                ],
+            },
         )
         return result
 
