@@ -164,6 +164,11 @@ export interface CreateLabRequest {
   constraints: Array<{ code: string; description: string; deduction: number }>;
 }
 
+/** GET /api/v1/classes: classes the caller may access (all classes for ADMIN). No member list. */
+export async function listClassesApi(): Promise<{ classes: AuthClassSummary[] }> {
+  return apiRequest<{ classes: AuthClassSummary[] }>("/classes");
+}
+
 export async function listLabsApi(): Promise<{ labs: LabDto[] }> {
   return apiRequest<{ labs: LabDto[] }>("/labs");
 }

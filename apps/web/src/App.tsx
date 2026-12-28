@@ -8,9 +8,11 @@ import {
   Moon,
   Plus,
   Search,
+  Shield,
   Sun,
 } from "lucide-react";
 import type { VersionResponse } from "@leetkob/contracts";
+import { AdminLabReadOnly, AdminOverviewPanel } from "./components/AdminOverviewPanel.js";
 import { CreateLabForm } from "./components/CreateLabForm.js";
 import { LoginView } from "./components/LoginView.js";
 import { StudentLabWorkspace } from "./components/StudentLabWorkspace.js";
@@ -24,6 +26,7 @@ import {
   type AuthUser,
   type LabDto,
 } from "./lib/api.js";
+import { initialViewForRole, roleScreens } from "./role-screens.js";
 
 function ReleaseFooter({ version }: { version: VersionResponse | null }) {
   const tag = version?.tag ?? "dev";
@@ -41,7 +44,7 @@ function ReleaseFooter({ version }: { version: VersionResponse | null }) {
   );
 }
 
-type ActiveView = "problems" | "workspace" | "create";
+type ActiveView = "problems" | "workspace" | "create" | "admin";
 
 function getInitialTheme(): "dark" | "light" {
   try {
@@ -99,6 +102,7 @@ export function App() {
     void fetchMeApi(token)
       .then((res) => {
         setUser(res.user);
+        setActiveView(initialViewForRole(res.user.role));
         return loadLabs();
       })
       .catch(() => {
@@ -114,7 +118,7 @@ export function App() {
   function handleLoginSuccess(token: string, loggedInUser: AuthUser): void {
     setStoredToken(token);
     setUser(loggedInUser);
-    setActiveView("problems");
+    setActiveView(initialViewForRole(loggedInUser.role));
     void loadLabs();
   }
 
@@ -146,6 +150,7 @@ export function App() {
   }
 
   const isStaff = user.role === "TA" || user.role === "ADMIN";
+  const screens = roleScreens(user.role);
   const selectedLab = labs.find((l) => l.id === selectedLabId) ?? null;
   const filteredLabs = labs.filter((lab) =>
     lab.title.toLowerCase().includes(searchQuery.trim().toLowerCase()),
@@ -177,6 +182,23 @@ export function App() {
               aria-label="Điều hướng chính"
               className="flex h-full min-w-0 items-center gap-0.5 sm:gap-1"
             >
+              {screens.adminOverview && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView("admin")}
+                  className={`oj-interactive relative flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-xs font-medium sm:px-3 ${
+                    activeView === "admin"
+                      ? "text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Shield className="h-3.5 w-3.5 shrink-0" />
+                  <span>Quản trị</span>
+                  {activeView === "admin" && (
+                    <span className="absolute inset-x-1.5 bottom-0 h-0.5 bg-[var(--accent)] sm:inset-x-2" />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setActiveView("problems")}
@@ -282,7 +304,9 @@ export function App() {
       </header>
 
       <main className="w-full flex-1 px-4 py-5 sm:px-6">
-        {activeView === "create" && isStaff ? (
+        {activeView === "admin" && screens.adminOverview ? (
+          <AdminOverviewPanel labs={labs} onOpenLab={openLab} />
+        ) : activeView === "create" && isStaff ? (
           <CreateLabForm
             classes={user.classes}
             onCreated={(newLab) => {
@@ -324,11 +348,13 @@ export function App() {
               )}
             </div>
 
-            {isStaff ? (
+            {screens.reviewQueue ? (
               <TaReviewQueuePanel
                 lab={selectedLab}
                 onLabPublished={() => void loadLabs(selectedLab.id)}
               />
+            ) : screens.adminOverview ? (
+              <AdminLabReadOnly lab={selectedLab} />
             ) : (
               <StudentLabWorkspace lab={selectedLab} />
             )}
@@ -340,9 +366,11 @@ export function App() {
               <div>
                 <h1 className="text-xl font-bold tracking-tight">Danh sách bài tập C++17</h1>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  {isStaff
-                    ? "Chọn một bài lab để mở hàng chờ duyệt ràng buộc hoặc tạo bài tập mới cho lớp phụ trách."
-                    : "Chọn một bài lab để xem đề, danh sách ràng buộc và nộp mã nguồn C++17 trước hạn."}
+                  {screens.adminOverview
+                    ? "Xem cấu hình các bài lab của mọi lớp (chỉ đọc). Duyệt và Publish do TA phụ trách lớp thực hiện."
+                    : isStaff
+                      ? "Chọn một bài lab để mở hàng chờ duyệt ràng buộc hoặc tạo bài tập mới cho lớp phụ trách."
+                      : "Chọn một bài lab để xem đề, danh sách ràng buộc và nộp mã nguồn C++17 trước hạn."}
                 </p>
               </div>
 
@@ -465,7 +493,11 @@ export function App() {
                                 onClick={() => openLab(lab.id)}
                                 className="oj-btn-secondary px-3 py-1.5 text-xs"
                               >
-                                {isStaff ? "Mở hàng duyệt" : "Làm bài"}
+                                {screens.reviewQueue
+                                  ? "Mở hàng duyệt"
+                                  : screens.adminOverview
+                                    ? "Xem lab"
+                                    : "Làm bài"}
                               </button>
                             </td>
                           </tr>
