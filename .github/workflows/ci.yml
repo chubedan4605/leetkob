@@ -10,6 +10,24 @@ on:
       - "pa*"
 
 jobs:
+  guard-tests:
+    name: Guard tests and published eval set
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Block weakened tests, fixtures and eval labels (PR only)
+        env:
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: bash scripts/guard-tests.sh
+      - name: Verify published eval set is byte-for-byte unchanged
+        run: |
+          cd leetkob-eval
+          sha256sum -c --quiet ../scripts/published-eval.sha256
+          # sha256sum -c ignores extra files: the file list must match the manifest too.
+          diff <(find . -type f ! -name '*.sha256' | sort) <(cut -c67- ../scripts/published-eval.sha256)
+
   ts-quality-gate:
     name: TypeScript Lint, Typecheck, Unit, Contract & Sandbox Policy Tests
     runs-on: ubuntu-latest
