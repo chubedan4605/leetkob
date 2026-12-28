@@ -762,7 +762,12 @@ describe("PA#6 F8 — review decisions are locked after Publish (FAQ-12, FAQ-13)
       memoryLimitMb: 256,
       testCases: [{ orderIndex: 0, input: "1\n1\n", expectedOutput: "1\n", isSample: true }],
       constraints: [
-        { code: "C1", type: "FORBIDDEN_LIST", description: "Do not call `std::sort`.", deduction: 3 },
+        {
+          code: "C1",
+          type: "FORBIDDEN_LIST",
+          description: "Do not call `std::sort`.",
+          deduction: 3,
+        },
       ],
     });
     const submit = async (key: string, receivedAt: string) => {
@@ -780,7 +785,13 @@ describe("PA#6 F8 — review decisions are locked after Publish (FAQ-12, FAQ-13)
         labId: lab.id,
         overallVerdict: "AC",
         testResults: [
-          { testCaseId: lab.testCases![0]!.testCaseId, orderIndex: 0, verdict: "AC", cpuTimeMs: 5, memoryKb: 1024 },
+          {
+            testCaseId: lab.testCases![0]!.testCaseId,
+            orderIndex: 0,
+            verdict: "AC",
+            cpuTimeMs: 5,
+            memoryKb: 1024,
+          },
         ],
         completedAt: new Date(receivedAt).toISOString(),
       });
@@ -801,7 +812,10 @@ describe("PA#6 F8 — review decisions are locked after Publish (FAQ-12, FAQ-13)
       taDecision: "PENDING" as const,
     });
     const oldSub = await submit("66666666-6666-4666-8666-666666666671", "2026-11-29T09:00:00.000Z");
-    const countedSub = await submit("66666666-6666-4666-8666-666666666672", "2026-11-29T10:00:00.000Z");
+    const countedSub = await submit(
+      "66666666-6666-4666-8666-666666666672",
+      "2026-11-29T10:00:00.000Z",
+    );
     const [countedFinding] = await repo.saveReviewQueueFindings([finding(countedSub.id)]);
 
     const app = await buildApp({ authRepo, repo, clock: () => now, jwtSecret: JWT_SECRET });
