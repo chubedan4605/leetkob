@@ -750,4 +750,84 @@ describe("PA#6 F8 — review decisions are locked after Publish (FAQ-12, FAQ-13)
     expect(ProblemDetailsSchema.parse(ta2After.json()).code).toBe("NOT_CLASS_TA");
     expect(await repo.findReviewFindingById(finding!.id)).toEqual(snapshot);
   });
+
+  it("still lets the class TA clear a late finding of a superseded submission after Publish", async () => {
+    const lab = await repo.createLab({
+      classId: DEMO_CLASSES.CLASS_A.id,
+      title: "sort-merge-superseded",
+      statementMd: "Implement merge sort.",
+      opensAt: new Date("2026-11-28T00:00:00.000Z"),
+      dueAt: new Date("2026-11-30T23:59:59.000Z"),
+      cpuTimeLimitSeconds: 1,
+      memoryLimitMb: 256,
+      testCases: [{ orderIndex: 0, input: "1\n1\n", expectedOutput: "1\n", isSample: true }],
+      constraints: [
+        { code: "C1", type: "FORBIDDEN_LIST", description: "Do not call `std::sort`.", deduction: 3 },
+      ],
+    });
+    const submit = async (key: string, receivedAt: string) => {
+      const sub = await repo.createCountedSubmission({
+        labId: lab.id,
+        studentId: DEMO_ACCOUNTS[3].id,
+        idempotencyKey: key,
+        sourceCode: "int main() { std::sort(a, a+n); }\n",
+        codeSha256: `sha-${key}`,
+        codeByteLength: 35,
+        receivedAt: new Date(receivedAt),
+      });
+      await repo.saveJudgeResultOnce({
+        submissionId: sub.id,
+        labId: lab.id,
+        overallVerdict: "AC",
+        testResults: [
+          { testCaseId: lab.testCases![0]!.testCaseId, orderIndex: 0, verdict: "AC", cpuTimeMs: 5, memoryKb: 1024 },
+        ],
+        completedAt: new Date(receivedAt).toISOString(),
+      });
+      return sub;
+    };
+    const finding = (submissionId: string) => ({
+      labId: lab.id,
+      submissionId,
+      studentId: DEMO_ACCOUNTS[3].id,
+      constraintId: "C1",
+      source: "HARD_RULE" as const,
+      verdict: "violation" as const,
+      evidence: [{ line: 1, text: "int main() { std::sort(a, a+n); }" }],
+      reason: "Calls std::sort",
+      model: "hard-rule",
+      promptVersion: "v1",
+      isSampledPass: false,
+      taDecision: "PENDING" as const,
+    });
+    const oldSub = await submit("66666666-6666-4666-8666-666666666671", "2026-11-29T09:00:00.000Z");
+    const countedSub = await submit("66666666-6666-4666-8666-666666666672", "2026-11-29T10:00:00.000Z");
+    const [countedFinding] = await repo.saveReviewQueueFindings([finding(countedSub.id)]);
+
+    const app = await buildApp({ authRepo, repo, clock: () => now, jwtSecret: JWT_SECRET });
+    const ta1Token = await login(app, DEMO_ACCOUNTS[1].email, DEMO_ACCOUNTS[1].password);
+    const decide = (id: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/findings/${id}/decision`,
+        headers: { authorization: `Bearer ${ta1Token}` },
+        payload: { decision: "REJECTED" },
+      });
+
+    expect((await decide(countedFinding!.id)).statusCode).toBe(200);
+    const pub = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(pub.statusCode).toBe(200);
+
+    // The checker job of the superseded submission lands after Publish.
+    const [lateFinding] = await repo.saveReviewQueueFindings([finding(oldSub.id)]);
+    expect((await decide(lateFinding!.id)).statusCode).toBe(200);
+    expect((await repo.findReviewFindingById(lateFinding!.id))?.taDecision).toBe("REJECTED");
+
+    // The counted submission's finding stays locked.
+    expect((await decide(countedFinding!.id)).statusCode).toBe(409);
+  });
 });

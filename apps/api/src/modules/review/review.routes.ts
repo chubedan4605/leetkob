@@ -82,7 +82,9 @@ export function registerReviewRoutes(
     }
 
     // Theo FAQ-12 & FAQ-13: sau Publish, điểm đã công bố chỉ đổi qua luồng phúc khảo (appeal).
-    if (lab.publishedAt !== null) {
+    // Only the counted submission's findings feed the published mark; a superseded one may still be cleared.
+  const findingSubmission = await deps.repo.findSubmissionById(finding.submissionId);
+    if (lab.publishedAt !== null && findingSubmission?.isCounted !== false) {
       throw new ProblemError({
         status: 409,
         typeSlug: "review-locked-after-publish",
