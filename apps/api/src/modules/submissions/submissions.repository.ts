@@ -222,6 +222,12 @@ export interface SubmissionsRepository {
     decidedAt: Date;
   }): Promise<ReviewQueueFindingRecord | null>;
   countPendingReviewItems(labId: string): Promise<number>;
+  /**
+   * Counted submissions of the lab that are not finished for grading: no checker findings yet and
+   * either still `PENDING`/`RUNNING` at the judge, or `AC` in a lab with active constraints
+   * (the checker has not stored its findings). A submission with findings is finished.
+   */
+  countUnfinishedCountedSubmissions(labId: string): Promise<number>;
   closeLabEarly(labId: string, actorId: string, closedAt: Date): Promise<LabRecord | null>;
   markLabPublished(
     labId: string,
@@ -580,6 +586,22 @@ export class InMemorySubmissionsRepository implements SubmissionsRepository {
     }
     const manualCount = this.pendingReviewCounts.get(labId) ?? 0;
     return Math.max(pendingFromFindings, manualCount);
+  }
+
+  async countUnfinishedCountedSubmissions(labId: string): Promise<number> {
+    const hasConstraints = (this.labs.get(labId)?.constraints?.length ?? 0) > 0;
+    const checked = new Set<string>();
+    for (const f of this.reviewFindings.values()) {
+      if (f.labId === labId) checked.add(f.submissionId);
+    }
+    let count = 0;
+    for (const sub of this.submissions.values()) {
+      if (sub.labId !== labId || !sub.isCounted || checked.has(sub.id)) continue;
+      const judging = sub.verdict === "PENDING" || sub.verdict === "RUNNING";
+      const awaitingChecker = sub.verdict === "AC" && hasConstraints;
+      if (judging || awaitingChecker) count++;
+    }
+    return count;
   }
 
   async closeLabEarly(labId: string, actorId: string, closedAt: Date): Promise<LabRecord | null> {

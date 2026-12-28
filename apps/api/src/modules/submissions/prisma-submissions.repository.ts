@@ -672,6 +672,23 @@ export class PrismaSubmissionsRepository implements SubmissionsRepository {
     });
   }
 
+  async countUnfinishedCountedSubmissions(labId: string): Promise<number> {
+    const activeConstraints = await this.prisma.constraint.count({
+      where: { labId, isDeleted: false },
+    });
+    return this.prisma.submission.count({
+      where: {
+        labId,
+        isCounted: true,
+        findings: { none: {} },
+        OR: [
+          { verdict: { in: ["PENDING", "RUNNING"] } },
+          ...(activeConstraints > 0 ? [{ verdict: "AC" as const }] : []),
+        ],
+      },
+    });
+  }
+
   /**
    * Theo Brief Sec. 3, FAQ-10 & PA#4 Criterion 4:
    * Đảm bảo đúng ceil(10%) các verdict `pass` của lab được server chọn ngẫu nhiên
