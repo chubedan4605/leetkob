@@ -184,10 +184,14 @@ def record_llm_call(
     output_tokens: int | None = None,
     cost_usd: float | None = None,
     error: BaseException | None = None,
+    constraint_ids: list[str] | None = None,
 ) -> None:
-    """One `checker.llm_call` span + model metrics per provider attempt (never prompt or reply text)."""
+    """One `checker.llm_call` span, one log line and model metrics per provider attempt
+    (never prompt or reply text). `constraint_ids` are the ids sent to the model in this call,
+    so a trace or a log query shows that hard-rule constraints never reach the model (rule D1)."""
     end_ns = time.time_ns()
     attrs = {
+        "leetkob.constraint_ids": list(constraint_ids) if constraint_ids is not None else None,
         "gen_ai.system": "gemini",
         "gen_ai.request.model": model,
         "gen_ai.usage.input_tokens": input_tokens,
@@ -203,8 +207,18 @@ def record_llm_call(
             span.set_attribute("error.type", type(error).__name__)
         span.set_status(trace.StatusCode.ERROR, outcome)
     span.end(end_time=end_ns)
+    _log.info(
+        "checker model call",
+        extra={
+            "constraint_ids": list(constraint_ids) if constraint_ids is not None else None,
+            "outcome": outcome,
+            "model": model,
+            "latencyMs": latency_ms,
+            "costUsd": cost_usd,
+        },
+    )
 
-    labels = {"outcome": outcome, "gen_ai.request.model": model or "unknown"}
+    labels ={"outcome": outcome, "gen_ai.request.model": model or "unknown"}
     inst = _inst()
     inst["calls"].add(1, labels)
     inst["latency"].record(latency_ms / 1000, labels)
