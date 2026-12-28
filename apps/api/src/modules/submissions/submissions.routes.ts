@@ -561,6 +561,21 @@ export function registerSubmissionRoutes(
       });
     }
 
+    // PA#6 F8: a verdict landing after Publish would skip the review queue, so wait for every
+    // counted submission to be judged and, when Accepted, checked. A replay on a published lab stays 200.
+    if (lab.publishedAt === null) {
+      const unfinishedCount = await deps.repo.countUnfinishedCountedSubmissions(labId);
+      if (unfinishedCount > 0) {
+        throw new ProblemError({
+          status: 409,
+          typeSlug: "submissions-not-finished",
+          title: "Cannot publish while submissions are still being judged or checked",
+          detail: `There are still ${unfinishedCount} counted submissions queued, running, or Accepted but not yet checked (FAQ-12).`,
+          code: "SUBMISSIONS_NOT_FINISHED",
+        });
+      }
+    }
+
     const { alreadyPublished, publishedAt, gradedCount } = await deps.repo.markLabPublished(
       labId,
       now,

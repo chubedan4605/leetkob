@@ -317,3 +317,118 @@ describe("Contract: same-key retry racing the first request (unique index)", () 
     expect(enqueued).toHaveLength(0);
   });
 });
+
+describe("Contract: Publish waits for every counted submission to finish (PA#6 F8, FAQ-12)", () => {
+  const afterDeadline = new Date("2026-11-25T16:00:00.000Z");
+  const publish = (app: Awaited<ReturnType<typeof buildApp>>) =>
+    app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${LAB_ID}/publish`,
+      headers: { authorization: `Bearer TA:${CLASS_TA_ID}` },
+    });
+  const seed = (
+    constraints?: Parameters<InMemorySubmissionsRepository["seedLab"]>[0]["constraints"],
+  ) => {
+    const repo = new InMemorySubmissionsRepository();
+    repo.seedLab({
+      id: LAB_ID,
+      classId: CLASS_ID,
+      title: "Lab 01 — Merge Sort",
+      opensAt: new Date("2026-11-20T00:00:00.000Z"),
+      dueAt: new Date("2026-11-25T15:00:00.000Z"),
+      publishedAt: null,
+      cpuTimeLimitSeconds: 1,
+      memoryLimitMb: 256,
+      constraints,
+    });
+    repo.seedMember(CLASS_ID, ENROLLED_STUDENT_ID, "STUDENT");
+    repo.seedMember(CLASS_ID, CLASS_TA_ID, "TA");
+    return repo;
+  };
+  const submit = (repo: InMemorySubmissionsRepository) =>
+    repo.createCountedSubmission({
+      labId: LAB_ID,
+      studentId: ENROLLED_STUDENT_ID,
+      idempotencyKey: IDEM_KEY_1,
+      sourceCode: "int main() { return 0; }",
+      codeSha256: "sha",
+      codeByteLength: 24,
+      receivedAt: new Date("2026-11-25T14:00:00.000Z"),
+    });
+  const judge = (repo: InMemorySubmissionsRepository, submissionId: string, verdict: "AC" | "WA") =>
+    repo.saveJudgeResultOnce({
+      submissionId,
+      labId: LAB_ID,
+      overallVerdict: verdict,
+      testResults: [{ testCaseId: "t0", orderIndex: 0, verdict, cpuTimeMs: 3, memoryKb: 512 }],
+      completedAt: new Date("2026-11-25T14:00:05.000Z").toISOString(),
+    });
+
+  it("refuses Publish with 409 while a counted submission is still queued, and publishes once it is judged", async () => {
+    const repo = seed();
+    const sub = await submit(repo);
+    const app = await buildApp({ repo, clock: () => afterDeadline });
+
+    const blocked = await publish(app);
+    expect(blocked.statusCode).toBe(409);
+    const problem = ProblemDetailsSchema.parse(blocked.json());
+    expect(problem.code).toBe("SUBMISSIONS_NOT_FINISHED");
+    expect(problem.type).toContain("submissions-not-finished");
+    expect(problem.detail).toContain("1");
+    expect((await repo.findLabById(LAB_ID))?.publishedAt).toBeNull();
+    expect(repo.grades.size).toBe(0);
+
+    await judge(repo, sub.id, "WA");
+    const ok = await publish(app);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().idempotentReplay).toBe(false);
+  });
+
+  it("refuses Publish while an Accepted submission has no checker findings yet, then publishes and replays idempotently", async () => {
+    const repo = seed([
+      { id: "C1", code: "C1", type: "FORBIDDEN_LIST", description: "No std::sort.", deduction: 3 },
+    ]);
+    const sub = await submit(repo);
+    await judge(repo, sub.id, "AC");
+    const app = await buildApp({ repo, clock: () => afterDeadline });
+
+    const blocked = await publish(app);
+    expect(blocked.statusCode).toBe(409);
+    expect(ProblemDetailsSchema.parse(blocked.json()).code).toBe("SUBMISSIONS_NOT_FINISHED");
+
+    // The checker result lands (already decided by the TA, so the review queue is empty).
+    await repo.saveReviewQueueFindings([
+      {
+        labId: LAB_ID,
+        submissionId: sub.id,
+        studentId: ENROLLED_STUDENT_ID,
+        constraintId: "C1",
+        source: "HARD_RULE",
+        verdict: "violation",
+        evidence: [{ line: 1, text: "int main() { return 0; }" }],
+        reason: "Suspected violation",
+        model: "hard-rule",
+        promptVersion: "v1",
+        isSampledPass: false,
+        taDecision: "REJECTED",
+      },
+    ]);
+    const ok = await publish(app);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().idempotentReplay).toBe(false);
+
+    // A later replay on the published lab stays 200 even if an unfinished row appears.
+    await repo.createCountedSubmission({
+      labId: LAB_ID,
+      studentId: ENROLLED_STUDENT_ID,
+      idempotencyKey: IDEM_KEY_2,
+      sourceCode: "int main() { return 1; }",
+      codeSha256: "sha2",
+      codeByteLength: 24,
+      receivedAt: new Date("2026-11-25T14:10:00.000Z"),
+    });
+    const replay = await publish(app);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().idempotentReplay).toBe(true);
+  });
+});

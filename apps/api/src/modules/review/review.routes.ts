@@ -81,6 +81,17 @@ export function registerReviewRoutes(
       }
     }
 
+    // Theo FAQ-12 & FAQ-13: sau Publish, điểm đã công bố chỉ đổi qua luồng phúc khảo (appeal).
+    if (lab.publishedAt !== null) {
+      throw new ProblemError({
+        status: 409,
+        typeSlug: "review-locked-after-publish",
+        title: "Review decisions are locked after Publish",
+        detail: `Lab ${lab.id} was published at ${lab.publishedAt.toISOString()}; published marks change only through an appeal (FAQ-12, FAQ-13).`,
+        code: "REVIEW_LOCKED_AFTER_PUBLISH",
+      });
+    }
+
     // Theo FAQ-09: Khi TA kết luận một mục `unsure` là vi phạm, bắt buộc chỉ ra dòng bằng chứng
     if (
       finding.verdict === "unsure" &&

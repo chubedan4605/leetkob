@@ -614,3 +614,140 @@ describe("PA#3 T10 — TA Review Queue Decisions, Unsure Evidence Rule & Publish
     expect(subBody.testResults[0]).not.toHaveProperty("expectedOutput");
   });
 });
+
+describe("PA#6 F8 — review decisions are locked after Publish (FAQ-12, FAQ-13)", () => {
+  let authRepo: InMemoryAuthRepository;
+  let repo: InMemorySubmissionsRepository;
+  const now = new Date("2026-12-01T12:00:00.000Z");
+
+  beforeEach(() => {
+    authRepo = new InMemoryAuthRepository();
+    repo = new InMemorySubmissionsRepository();
+    seedInMemoryDemoAccounts(authRepo, repo);
+  });
+
+  async function login(app: Awaited<ReturnType<typeof buildApp>>, email: string, password: string) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      payload: { email, password },
+    });
+    return (res.json() as { accessToken: string }).accessToken;
+  }
+
+  it("accepts a decision before Publish and refuses one after Publish with 409, leaving the finding unchanged", async () => {
+    const lab = await repo.createLab({
+      classId: DEMO_CLASSES.CLASS_A.id,
+      title: "sort-merge-locked",
+      statementMd: "Implement merge sort.",
+      opensAt: new Date("2026-11-28T00:00:00.000Z"),
+      dueAt: new Date("2026-11-30T23:59:59.000Z"),
+      cpuTimeLimitSeconds: 1,
+      memoryLimitMb: 256,
+      testCases: [{ orderIndex: 0, input: "1\n1\n", expectedOutput: "1\n", isSample: true }],
+      constraints: [
+        {
+          code: "C1",
+          type: "FORBIDDEN_LIST",
+          description: "Do not call `std::sort`.",
+          deduction: 3,
+        },
+      ],
+    });
+    const sub = await repo.createCountedSubmission({
+      labId: lab.id,
+      studentId: DEMO_ACCOUNTS[3].id,
+      idempotencyKey: "66666666-6666-4666-8666-666666666661",
+      sourceCode: "int main() { std::sort(a, a+n); }\n",
+      codeSha256: "sha-locked",
+      codeByteLength: 35,
+      receivedAt: new Date("2026-11-29T10:00:00.000Z"),
+    });
+    await repo.saveJudgeResultOnce({
+      submissionId: sub.id,
+      labId: lab.id,
+      overallVerdict: "AC",
+      testResults: [
+        {
+          testCaseId: lab.testCases![0]!.testCaseId,
+          orderIndex: 0,
+          verdict: "AC",
+          cpuTimeMs: 5,
+          memoryKb: 1024,
+        },
+      ],
+      completedAt: new Date("2026-11-29T10:00:02.000Z").toISOString(),
+    });
+    const [finding] = await repo.saveReviewQueueFindings([
+      {
+        labId: lab.id,
+        submissionId: sub.id,
+        studentId: sub.studentId,
+        constraintId: "C1",
+        source: "HARD_RULE",
+        verdict: "violation",
+        evidence: [{ line: 1, text: "int main() { std::sort(a, a+n); }" }],
+        reason: "Calls std::sort",
+        model: "hard-rule",
+        promptVersion: "v1",
+        isSampledPass: false,
+        taDecision: "PENDING",
+      },
+    ]);
+
+    const app = await buildApp({ authRepo, repo, clock: () => now, jwtSecret: JWT_SECRET });
+    const ta1Token = await login(app, DEMO_ACCOUNTS[1].email, DEMO_ACCOUNTS[1].password);
+    const ta2Token = await login(app, DEMO_ACCOUNTS[2].email, DEMO_ACCOUNTS[2].password);
+    const studentToken = await login(app, DEMO_ACCOUNTS[3].email, DEMO_ACCOUNTS[3].password);
+
+    // Before Publish: the class TA's decision is accepted as today.
+    const before = await app.inject({
+      method: "POST",
+      url: `/api/v1/findings/${finding!.id}/decision`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+      payload: { decision: "APPROVED_VIOLATION" },
+    });
+    expect(before.statusCode).toBe(200);
+
+    const pub = await app.inject({
+      method: "POST",
+      url: `/api/v1/labs/${lab.id}/publish`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+    });
+    expect(pub.statusCode).toBe(200);
+    const snapshot = structuredClone(await repo.findReviewFindingById(finding!.id));
+    expect(snapshot?.taDecision).toBe("APPROVED_VIOLATION");
+
+    // After Publish: the same TA is refused with 409 and the finding stays as published.
+    const after = await app.inject({
+      method: "POST",
+      url: `/api/v1/findings/${finding!.id}/decision`,
+      headers: { authorization: `Bearer ${ta1Token}` },
+      payload: { decision: "REJECTED" },
+    });
+    expect(after.statusCode).toBe(409);
+    expect(after.headers["content-type"]).toContain("application/problem+json");
+    const problem = ProblemDetailsSchema.parse(after.json());
+    expect(problem.code).toBe("REVIEW_LOCKED_AFTER_PUBLISH");
+    expect(problem.type).toContain("review-locked-after-publish");
+    expect(await repo.findReviewFindingById(finding!.id)).toEqual(snapshot);
+
+    // Role and class checks still answer first: student and other-class TA get 403.
+    const studentAfter = await app.inject({
+      method: "POST",
+      url: `/api/v1/findings/${finding!.id}/decision`,
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: { decision: "REJECTED" },
+    });
+    expect(studentAfter.statusCode).toBe(403);
+    const ta2After = await app.inject({
+      method: "POST",
+      url: `/api/v1/findings/${finding!.id}/decision`,
+      headers: { authorization: `Bearer ${ta2Token}` },
+      payload: { decision: "REJECTED" },
+    });
+    expect(ta2After.statusCode).toBe(403);
+    expect(ProblemDetailsSchema.parse(ta2After.json()).code).toBe("NOT_CLASS_TA");
+    expect(await repo.findReviewFindingById(finding!.id)).toEqual(snapshot);
+  });
+});
