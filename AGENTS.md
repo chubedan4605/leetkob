@@ -41,6 +41,7 @@ Mọi hành vi sản phẩm phải tuân theo _Class Brief_ trước, sau đó t
 - Thêm nút **"Duyệt tất cả" (Approve All)** cho các đề xuất `violation` do mô hình LLM sinh ra (chống duyệt mù — mục 2.5).
 - Hardcode logic theo tên bài tập cụ thể trong `apps/checker` hoặc đoán/chỉnh prompt nhắm vào bộ eval giữ kín của giảng viên.
 - Dùng SDK cũ đã ngưng hỗ trợ (`google-generativeai`, `@google/generative-ai`) hoặc model cũ (`gemini-1.5-*`, `gemini-2.0-*`, `gemini-2.5-*`).
+- Không sửa hay xóa dòng test, fixture, nhãn eval hoặc file trong `leetkob-eval/` để làm CI xanh; chỉ được thêm test mới. Sửa test cũ cần nhãn `test-change-approved` do người duyệt gắn; CI job **Guard tests and published eval set** (`scripts/guard-tests.sh`, `scripts/published-eval.sha256`) chặn.
 
 ---
 
