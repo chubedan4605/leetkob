@@ -158,6 +158,8 @@ export interface CreateLabRequest {
   dueAt: string;
   cpuTimeLimitSeconds: number;
   memoryLimitMb: number;
+  /** Per-lab model cost cap in USD (G4); omitted -> API default 1.0. */
+  maxCostUsd?: number;
   testCases: Array<{ input: string; expectedOutput: string; isSample: boolean }>;
   constraints: Array<{ code: string; description: string; deduction: number }>;
 }

@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { ApiError, createLabApi, type AuthClassSummary, type LabDto } from "../lib/api.js";
+import {
+  LAB_DEFAULT_MAX_COST_USD,
+  LAB_MAX_COST_USD_LIMIT,
+  parseMaxCostUsdInput,
+} from "../lab-cost-cap.js";
 
 interface CreateLabFormProps {
   classes: AuthClassSummary[];
@@ -40,6 +45,7 @@ export function CreateLabForm({ classes, onCreated, onCancel }: CreateLabFormPro
   const [dueAtLocal, setDueAtLocal] = useState(defaultDueAtIso());
   const [cpuTimeLimitSeconds, setCpuTimeLimitSeconds] = useState(1);
   const [memoryLimitMb, setMemoryLimitMb] = useState(256);
+  const [maxCostUsdInput, setMaxCostUsdInput] = useState("");
   const [testCases, setTestCases] = useState<DraftTestCase[]>([
     { input: "5\n5 3 1 4 2\n", expectedOutput: "1 2 3 4 5\n", isSample: true },
     { input: "4\n10 -2 0 7\n", expectedOutput: "-2 0 7 10\n", isSample: false },
@@ -65,6 +71,11 @@ export function CreateLabForm({ classes, onCreated, onCancel }: CreateLabFormPro
   async function handleSubmit(e: FormEvent): Promise<void> {
     e.preventDefault();
     setError(null);
+    const maxCost = parseMaxCostUsdInput(maxCostUsdInput);
+    if (!maxCost.ok) {
+      setError(maxCost.error);
+      return;
+    }
     setSubmitting(true);
     try {
       const dueDate = new Date(dueAtLocal);
@@ -77,6 +88,7 @@ export function CreateLabForm({ classes, onCreated, onCancel }: CreateLabFormPro
         dueAt: dueDate.toISOString(),
         cpuTimeLimitSeconds,
         memoryLimitMb,
+        ...(maxCost.value !== undefined ? { maxCostUsd: maxCost.value } : {}),
         testCases,
         constraints,
       });
@@ -215,6 +227,33 @@ export function CreateLabForm({ classes, onCreated, onCancel }: CreateLabFormPro
                 className="oj-input font-mono-code w-full px-3 py-2 text-xs tabular-nums"
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="lab-max-cost"
+              className="block text-xs font-medium text-[var(--text-secondary)]"
+            >
+              Trần chi phí mô hình (USD)
+            </label>
+            <input
+              id="lab-max-cost"
+              type="number"
+              min={0.001}
+              max={LAB_MAX_COST_USD_LIMIT}
+              step="any"
+              inputMode="decimal"
+              placeholder={`${LAB_DEFAULT_MAX_COST_USD.toFixed(2)} (mặc định)`}
+              value={maxCostUsdInput}
+              onChange={(e) => setMaxCostUsdInput(e.target.value)}
+              aria-describedby="lab-max-cost-hint"
+              className="oj-input font-mono-code w-full px-3 py-2 text-xs tabular-nums"
+            />
+            <p id="lab-max-cost-hint" className="text-[11px] text-[var(--text-muted)]">
+              Không bắt buộc, tối đa {LAB_MAX_COST_USD_LIMIT} USD. Khi lab đã tiêu hết trần, các
+              ràng buộc ngữ nghĩa chuyển <code className="font-mono-code">unsure</code> (
+              COST_BUDGET_EXCEEDED) để TA xem tay.
+            </p>
           </div>
 
           <div className="space-y-1.5">
