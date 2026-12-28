@@ -43,6 +43,7 @@ Mọi hành vi sản phẩm phải tuân theo _Class Brief_ trước, sau đó t
 - Hardcode logic theo tên bài tập cụ thể trong `apps/checker` hoặc đoán/chỉnh prompt nhắm vào bộ eval giữ kín của giảng viên.
 - Dùng SDK cũ đã ngưng hỗ trợ (`google-generativeai`, `@google/generative-ai`) hoặc model cũ (`gemini-1.5-*`, `gemini-2.0-*`, `gemini-2.5-*`).
 - Không sửa hay xóa dòng test, fixture, nhãn eval hoặc file trong `leetkob-eval/` để làm CI xanh; chỉ được thêm test mới. Sửa test cũ cần nhãn `test-change-approved` do người duyệt gắn; CI job **Guard tests and published eval set** (`scripts/guard-tests.sh`, `scripts/published-eval.sha256`) chặn.
+- Job guard (`.github/workflows/guard-tests.yml`, `pull_request_target`) chạy bản script và manifest của nhánh base, chỉ đọc PR head như dữ liệu git; job này phải là required status check của `main`. Sửa script guard, manifest hay workflow cũng cần nhãn trên.
 
 ---
 
@@ -55,6 +56,15 @@ pnpm format:check    # Prettier check
 pnpm typecheck       # tsc --noEmit toàn bộ packages & apps
 pnpm test            # Unit + Contract + Sandbox tests
 pnpm test:contract   # Chỉ chạy Contract tests (PA#2 I3)
+pnpm db:generate     # Prisma Client (chạy trước typecheck/test)
+pnpm build           # Build toàn bộ packages
+
+# Sandbox sống (cần Docker — giống job "Live Docker Sandbox 9+1 Attack Suite & Idempotency")
+pnpm --filter @leetkob/contracts --filter @leetkob/telemetry build
+docker build -f apps/judge/sandbox-image/Dockerfile -t leetkob-sandbox:latest .
+pnpm test:sandbox:live
+pnpm --filter @leetkob/judge test -- idempotency
+pnpm --filter @leetkob/api test -- verdict-idempotency
 
 # Python Checker (luôn chạy qua .venv cục bộ, KHÔNG pip install global)
 apps/checker/.venv/Scripts/python -m pytest apps/checker/tests   # Windows
@@ -64,6 +74,9 @@ apps/checker/.venv/Scripts/python -m pytest apps/checker/tests   # Windows
 bash scripts/check-dev-set.sh leetkob-eval && bash scripts/check-dev-set.sh && bash scripts/check-dev-set.sh eval/custom_cases
 # Không tốn quota (MODEL_OFF=1): 0 khấu trừ sai
 mkdir -p out
+MODEL_OFF=1 apps/checker/.venv/bin/leetkob-check --dataset leetkob-eval --output out/published-model-off.jsonl
+node leetkob-eval/eval.mjs --data leetkob-eval --predictions out/published-model-off.jsonl --json out/published-model-off-summary.json  # exit 1 bỏ qua, exit >=2 là lỗi
+node -e 'const s=require("./out/published-model-off-summary.json"); console.log("wrongful deductions:", s.wrongful); process.exit(s.wrongful===0?0:1)'
 MODEL_OFF=1 apps/checker/.venv/bin/leetkob-check --dataset apps/checker/dev_set --output out/dev-model-off.jsonl
 node scripts/eval.mjs --dataset apps/checker/dev_set --predictions out/dev-model-off.jsonl --gate wrongful
 # Mô hình thật (cần GEMINI_API_KEY — Mức 2): bộ eval công bố dùng eval.mjs của giảng viên
@@ -76,7 +89,7 @@ node scripts/eval.mjs --dataset eval/custom_cases --predictions out/custom.jsonl
 
 # Guard tests (chỉ trên PR) + toàn vẹn bộ eval công bố
 GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main bash scripts/guard-tests.sh
-(cd leetkob-eval && sha256sum -c --quiet ../scripts/published-eval.sha256)
+bash scripts/verify-published-eval.sh leetkob-eval
 ```
 
 **Cổng dịch vụ:** Caddy (web + reverse proxy `/api` → `api:3001`) `80`/`443` công khai; `api` `3001` (chỉ trong mạng Docker); Postgres `5432` (chỉ trong mạng Docker); Redis `127.0.0.1:6379` (loopback); Vite dev `5173` (proxy `/api` → `localhost:3001`). `judge` và `checker` không mở cổng.
